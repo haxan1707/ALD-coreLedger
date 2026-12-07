@@ -1,0 +1,6 @@
+{
+  "name": "ALD CoreLedger",
+  "description": "Centralized Property and Land Transfer Financial Management System",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
