@@ -711,7 +711,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div>
                   <h3 className="text-base font-semibold text-slate-900">Backup and Restore</h3>
                   <p className="text-xs text-slate-500">
-                    Online verified SQLite database backups, downloads, and atomic restoration
+                    Online verified D1 database snapshots, JSON downloads, and atomic restoration
                   </p>
                 </div>
               </div>
@@ -730,10 +730,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                   <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 cursor-pointer">
                     <Upload className="w-3.5 h-3.5" />
-                    <span>Upload &amp; Restore .db</span>
+                    <span>Upload &amp; Restore .json</span>
                     <input
                       type="file"
-                      accept=".db"
+                      accept=".json,application/json"
                       onChange={handleFileSelectedForRestore}
                       className="sr-only"
                     />

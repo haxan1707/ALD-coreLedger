@@ -1,4 +1,3 @@
-import { db } from './db.ts';
 import {
   computeCaseFinancials,
   computeDailyBalanceSummary,
@@ -11,119 +10,11 @@ import type {
   AccountBalances,
   CasePropertyHistoryEntry,
   CaseRecord,
-  CaseStatus,
   ClientProfile,
   DailyGainHistoryRow,
   LedgerTransaction,
-  PropertyChangeStatus,
 } from '../src/shared/types.ts';
-
-interface CaseRow {
-  case_id: string;
-  application_id: string;
-  client_id: string;
-  client_name?: string;
-  reference_name: string;
-  reference_mobile: string;
-  seller_name: string;
-  seller_cnic: string;
-  seller_mobile: string;
-  seller_relation: string;
-  seller_address: string;
-  purchaser_name: string;
-  purchaser_cnic: string;
-  purchaser_mobile: string;
-  purchaser_relation: string;
-  purchaser_address: string;
-  mouza: string;
-  rate_per_marla: number;
-  total_land: number;
-  total_property_value: number;
-  seller_status: 'Filer' | 'Non-Filer';
-  purchaser_status: 'Filer' | 'Non-Filer';
-  seller_gain_tax: number;
-  purchaser_advance_tax: number;
-  stamp_duty: number;
-  registration_fee: number;
-  application_fee: number;
-  verification_fee: number;
-  other_charges: number;
-  other_charges_description: string;
-  original_grand_total: number;
-  budgeted_optional_fees?: number | null;
-  seller_gain_tax_psid: string;
-  purchaser_advance_tax_psid: string;
-  stamp_duty_number: string;
-  case_status?: CaseStatus;
-  completed_by?: string;
-  completed_at?: string;
-  created_by: string;
-  created_at: string;
-  updated_by: string;
-  updated_at: string;
-}
-
-interface CasePropertyHistoryRow {
-  id: number;
-  case_id: string;
-  change_status: PropertyChangeStatus;
-  old_mouza: string;
-  new_mouza: string;
-  old_rate_per_marla: number;
-  new_rate_per_marla: number;
-  old_total_land: number;
-  new_total_land: number;
-  old_total_property_value: number;
-  new_total_property_value: number;
-  old_seller_gain_tax: number;
-  new_seller_gain_tax: number;
-  old_purchaser_advance_tax: number;
-  new_purchaser_advance_tax: number;
-  old_stamp_duty: number;
-  new_stamp_duty: number;
-  old_grand_total: number;
-  new_grand_total: number;
-  financial_impact_confirmed: number;
-  reason: string;
-  requested_by: string;
-  requested_at: string;
-  reviewed_by: string | null;
-  reviewed_at: string | null;
-}
-
-interface TxRow {
-  id: number;
-  tx_date: string;
-  direction: 'INCOME' | 'EXPENSE' | 'TRANSFER';
-  entry_type: string;
-  client_id: string | null;
-  client_name: string | null;
-  walkin_name: string | null;
-  case_id: string | null;
-  application_id: string | null;
-  description: string;
-  other_charges_description: string | null;
-  amount: number;
-  paid_by: 'Client Account' | 'Office Account' | 'CEO Account' | 'Manager Account' | null;
-  client_account_portion: number;
-  company_account_portion: number;
-  company_account_type: 'Office Account' | 'CEO Account' | 'Manager Account' | null;
-  payment_method: 'Cash' | 'Bank' | 'Direct';
-  account_affected: string;
-  receivable_created: number;
-  receivable_recovered: number;
-  reference_number: string | null;
-  remarks: string | null;
-  payment_purpose?: 'ORIGINAL_GRAND_TOTAL' | 'ADDITIONAL_EXPENSE' | null;
-  additional_charges?: number | null;
-  status: 'ACTIVE' | 'CORRECTED' | 'DELETED';
-  correction_details: string | null;
-  parent_tx_id: number | null;
-  created_by: string;
-  created_at: string;
-  modified_by: string | null;
-  modified_at: string | null;
-}
+import type { CasePropertyHistoryRow, CaseRow, ClientRow, TxRow } from './types.ts';
 
 export function mapTxRow(row: TxRow): LedgerTransaction {
   return {
@@ -161,7 +52,11 @@ export function mapTxRow(row: TxRow): LedgerTransaction {
   };
 }
 
-export function mapCaseRow(row: CaseRow, includeFinancials: boolean): CaseRecord {
+export function buildCaseRecord(
+  row: CaseRow,
+  includeFinancials: boolean,
+  caseTransactions: LedgerTransaction[] = []
+): CaseRecord {
   const base: CaseRecord = {
     caseId: row.case_id,
     applicationId: row.application_id,
@@ -202,12 +97,18 @@ export function mapCaseRow(row: CaseRow, includeFinancials: boolean): CaseRecord
     return base;
   }
 
-  const txRows = db
-    .prepare(
-      `SELECT * FROM transactions WHERE case_id = ? AND status != 'DELETED' ORDER BY tx_date ASC, id ASC`
-    )
-    .all(row.case_id) as TxRow[];
-  const txs = txRows.map(mapTxRow);
+  const budgetedOptionalFees =
+    row.budgeted_optional_fees != null
+      ? roundMoney(row.budgeted_optional_fees)
+      : roundMoney(
+          Math.max(
+            0,
+            row.original_grand_total -
+              row.seller_gain_tax -
+              row.purchaser_advance_tax -
+              row.stamp_duty
+          )
+        );
 
   const financials = computeCaseFinancials(
     {
@@ -219,20 +120,9 @@ export function mapCaseRow(row: CaseRow, includeFinancials: boolean): CaseRecord
       verificationFee: row.verification_fee,
       otherCharges: row.other_charges,
       originalGrandTotal: row.original_grand_total,
-      budgetedOptionalFees:
-        row.budgeted_optional_fees != null
-          ? roundMoney(row.budgeted_optional_fees)
-          : roundMoney(
-              Math.max(
-                0,
-                row.original_grand_total -
-                  row.seller_gain_tax -
-                  row.purchaser_advance_tax -
-                  row.stamp_duty
-              )
-            ),
+      budgetedOptionalFees,
     },
-    txs
+    caseTransactions
   );
 
   return {
@@ -245,27 +135,57 @@ export function mapCaseRow(row: CaseRow, includeFinancials: boolean): CaseRecord
     verificationFee: roundMoney(row.verification_fee),
     otherCharges: roundMoney(row.other_charges),
     originalGrandTotal: roundMoney(row.original_grand_total),
-    budgetedOptionalFees:
-      row.budgeted_optional_fees != null
-        ? roundMoney(row.budgeted_optional_fees)
-        : roundMoney(
-            Math.max(
-              0,
-              row.original_grand_total -
-                row.seller_gain_tax -
-                row.purchaser_advance_tax -
-                row.stamp_duty
-            )
-          ),
+    budgetedOptionalFees,
     financials,
   };
 }
 
-export function getCasePropertyHistory(caseId: string): CasePropertyHistoryEntry[] {
-  const rows = db
+export async function mapCaseRow(
+  db: D1Database,
+  row: CaseRow,
+  includeFinancials: boolean
+): Promise<CaseRecord> {
+  if (!includeFinancials) {
+    return buildCaseRecord(row, false);
+  }
+  const { results } = await db
+    .prepare(
+      `SELECT * FROM transactions WHERE case_id = ? AND status != 'DELETED' ORDER BY tx_date ASC, id ASC`
+    )
+    .bind(row.case_id)
+    .all<TxRow>();
+  return buildCaseRecord(row, true, (results || []).map(mapTxRow));
+}
+
+export async function mapCaseRows(
+  db: D1Database,
+  rows: CaseRow[],
+  includeFinancials: boolean,
+  preloadedActiveTxs?: LedgerTransaction[]
+): Promise<CaseRecord[]> {
+  if (!includeFinancials || rows.length === 0) {
+    return rows.map((r) => buildCaseRecord(r, includeFinancials));
+  }
+  const activeTxs = preloadedActiveTxs ?? (await getAllActiveTransactions(db));
+  const txsByCase = new Map<string, LedgerTransaction[]>();
+  for (const tx of activeTxs) {
+    if (!tx.caseId) continue;
+    const arr = txsByCase.get(tx.caseId);
+    if (arr) arr.push(tx);
+    else txsByCase.set(tx.caseId, [tx]);
+  }
+  return rows.map((r) => buildCaseRecord(r, true, txsByCase.get(r.case_id) || []));
+}
+
+export async function getCasePropertyHistory(
+  db: D1Database,
+  caseId: string
+): Promise<CasePropertyHistoryEntry[]> {
+  const { results } = await db
     .prepare(`SELECT * FROM case_property_history WHERE case_id = ? ORDER BY id DESC`)
-    .all(caseId) as CasePropertyHistoryRow[];
-  return rows.map((r) => ({
+    .bind(caseId)
+    .all<CasePropertyHistoryRow>();
+  return (results || []).map((r) => ({
     id: r.id,
     caseId: r.case_id,
     changeStatus: r.change_status,
@@ -294,8 +214,8 @@ export function getCasePropertyHistory(caseId: string): CasePropertyHistoryEntry
   }));
 }
 
-export function getAllActiveTransactions(): LedgerTransaction[] {
-  const rows = db
+export async function getAllActiveTransactions(db: D1Database): Promise<LedgerTransaction[]> {
+  const { results } = await db
     .prepare(
       `SELECT t.*, c.other_charges_description AS case_other_desc
        FROM transactions t
@@ -303,8 +223,8 @@ export function getAllActiveTransactions(): LedgerTransaction[] {
        WHERE t.status != 'DELETED'
        ORDER BY t.tx_date ASC, t.id ASC`
     )
-    .all() as (TxRow & { case_other_desc?: string | null })[];
-  return rows.map((r) => ({
+    .all<TxRow & { case_other_desc?: string | null }>();
+  return (results || []).map((r) => ({
     ...mapTxRow(r),
     otherChargesDescription:
       r.other_charges_description ||
@@ -314,7 +234,10 @@ export function getAllActiveTransactions(): LedgerTransaction[] {
   }));
 }
 
-export function getAllTransactions(includeDeleted = true): LedgerTransaction[] {
+export async function getAllTransactions(
+  db: D1Database,
+  includeDeleted = true
+): Promise<LedgerTransaction[]> {
   const sql = includeDeleted
     ? `SELECT t.*, c.other_charges_description AS case_other_desc
        FROM transactions t
@@ -325,8 +248,10 @@ export function getAllTransactions(includeDeleted = true): LedgerTransaction[] {
        LEFT JOIN cases c ON t.case_id = c.case_id
        WHERE t.status != 'DELETED'
        ORDER BY t.tx_date DESC, t.id DESC`;
-  const rows = db.prepare(sql).all() as (TxRow & { case_other_desc?: string | null })[];
-  return rows.map((r) => ({
+  const { results } = await db
+    .prepare(sql)
+    .all<TxRow & { case_other_desc?: string | null }>();
+  return (results || []).map((r) => ({
     ...mapTxRow(r),
     otherChargesDescription:
       r.other_charges_description ||
@@ -336,8 +261,14 @@ export function getAllTransactions(includeDeleted = true): LedgerTransaction[] {
   }));
 }
 
-export function computeGlobalAccountBalances(asOfDate?: string): AccountBalances {
-  const txs = getAllActiveTransactions().filter((t) => !asOfDate || t.txDate <= asOfDate);
+export async function computeGlobalAccountBalances(
+  db: D1Database,
+  asOfDate?: string,
+  preloadedActiveTxs?: LedgerTransaction[],
+  preloadedCaseRows?: CaseRow[]
+): Promise<AccountBalances> {
+  const allTxs = preloadedActiveTxs ?? (await getAllActiveTransactions(db));
+  const txs = allTxs.filter((t) => !asOfDate || t.txDate <= asOfDate);
   const effectiveDate = asOfDate || '9999-12-31';
   const daily = computeDailyBalanceSummary(effectiveDate, txs);
 
@@ -387,17 +318,29 @@ export function computeGlobalAccountBalances(asOfDate?: string): AccountBalances
     }
   }
 
-  const caseRows = db
-    .prepare(
-      `SELECT c.*, cl.client_name FROM cases c LEFT JOIN clients cl ON c.client_id = cl.client_id`
-    )
-    .all() as CaseRow[];
+  let caseRows = preloadedCaseRows;
+  if (!caseRows) {
+    const res = await db
+      .prepare(
+        `SELECT c.*, cl.client_name FROM cases c LEFT JOIN clients cl ON c.client_id = cl.client_id`
+      )
+      .all<CaseRow>();
+    caseRows = res.results || [];
+  }
+
+  const txsByCase = new Map<string, LedgerTransaction[]>();
+  for (const t of txs) {
+    if (!t.caseId) continue;
+    const arr = txsByCase.get(t.caseId);
+    if (arr) arr.push(t);
+    else txsByCase.set(t.caseId, [t]);
+  }
 
   let totalClientOutstanding = 0;
   let aggregateCaseProfit = 0;
 
   for (const c of caseRows) {
-    const caseTxs = txs.filter((t) => t.caseId === c.case_id);
+    const caseTxs = txsByCase.get(c.case_id) || [];
     const fin = computeCaseFinancials(
       {
         sellerGainTax: c.seller_gain_tax,
@@ -444,40 +387,41 @@ export function computeGlobalAccountBalances(asOfDate?: string): AccountBalances
   };
 }
 
-/**
- * Keeps case transaction labels clean and deterministic whenever entries are recorded,
- * corrected, or soft-deleted.
- */
-export function recomputeAndValidateCaseLedger(caseId: string): void {
-  const caseRow = db.prepare('SELECT * FROM cases WHERE case_id = ?').get(caseId) as
-    | CaseRow
-    | undefined;
+export async function recomputeAndValidateCaseLedger(db: D1Database, caseId: string): Promise<void> {
+  const caseRow = await db
+    .prepare('SELECT case_id FROM cases WHERE case_id = ?')
+    .bind(caseId)
+    .first<{ case_id: string }>();
   if (!caseRow) {
     throw new Error(`Case ${caseId} not found.`);
   }
 
-  const txs = db
+  const { results } = await db
     .prepare(
       `SELECT * FROM transactions WHERE case_id = ? AND status != 'DELETED' ORDER BY tx_date ASC, id ASC`
     )
-    .all(caseId) as TxRow[];
+    .bind(caseId)
+    .all<TxRow>();
 
-  const updateStmt = db.prepare(
-    `UPDATE transactions
-     SET client_account_portion = 0,
-         company_account_portion = ?,
-         company_account_type = ?,
-         receivable_created = 0,
-         receivable_recovered = 0,
-         account_affected = ?
-     WHERE id = ?`
-  );
-
-  for (const row of txs) {
+  const stmts: D1PreparedStatement[] = [];
+  for (const row of results || []) {
     const amt = roundMoney(row.amount);
     if (row.direction === 'INCOME' && row.entry_type === 'Client Payment') {
       const accLabel = `Office ${row.payment_method}`;
-      updateStmt.run(0, null, accLabel, row.id);
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE transactions
+             SET client_account_portion = 0,
+                 company_account_portion = 0,
+                 company_account_type = NULL,
+                 receivable_created = 0,
+                 receivable_recovered = 0,
+                 account_affected = ?
+             WHERE id = ?`
+          )
+          .bind(accLabel, row.id)
+      );
     } else if (row.direction === 'EXPENSE') {
       const paidBy =
         row.paid_by === 'CEO Account' || row.paid_by === 'Manager Account'
@@ -485,54 +429,75 @@ export function recomputeAndValidateCaseLedger(caseId: string): void {
           : 'Office Account';
       const accLabel =
         paidBy === 'Office Account' ? `Office Account (${row.payment_method})` : paidBy;
-      updateStmt.run(amt, paidBy, accLabel, row.id);
+      stmts.push(
+        db
+          .prepare(
+            `UPDATE transactions
+             SET client_account_portion = 0,
+                 company_account_portion = ?,
+                 company_account_type = ?,
+                 receivable_created = 0,
+                 receivable_recovered = 0,
+                 account_affected = ?
+             WHERE id = ?`
+          )
+          .bind(amt, paidBy, accLabel, row.id)
+      );
     }
+  }
+
+  if (stmts.length > 0) {
+    await db.batch(stmts);
   }
 }
 
-export function syncDailyBalancesSnapshot(): {
+export async function syncDailyBalancesSnapshot(
+  db: D1Database
+): Promise<{
   days: DailyGainHistoryRow[];
   totalGainAllDays: number;
-} {
-  const result = computeDailyGainHistory(getAllActiveTransactions());
+}> {
+  const result = computeDailyGainHistory(await getAllActiveTransactions(db));
   const now = new Date().toISOString();
 
-  db.prepare('DELETE FROM daily_balances').run();
-  const insertStmt = db.prepare(
-    `INSERT INTO daily_balances (
-      tx_date, opening_balance, closing_balance, total_receipts, total_expenses, daily_net_gain,
-      cash_opening, cash_closing, bank_opening, bank_closing, transaction_count, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
-
+  const stmts: D1PreparedStatement[] = [db.prepare('DELETE FROM daily_balances')];
   for (const d of result.days) {
-    insertStmt.run(
-      d.date,
-      d.openingBalance,
-      d.closingBalance,
-      d.totalReceipts,
-      d.totalExpenses,
-      d.dailyNetGain,
-      d.cashOpening,
-      d.cashClosing,
-      d.bankOpening,
-      d.bankClosing,
-      d.transactionCount,
-      now
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO daily_balances (
+            tx_date, opening_balance, closing_balance, total_receipts, total_expenses, daily_net_gain,
+            cash_opening, cash_closing, bank_opening, bank_closing, transaction_count, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          d.date,
+          d.openingBalance,
+          d.closingBalance,
+          d.totalReceipts,
+          d.totalExpenses,
+          d.dailyNetGain,
+          d.cashOpening,
+          d.cashClosing,
+          d.bankOpening,
+          d.bankClosing,
+          d.transactionCount,
+          now
+        )
     );
   }
 
+  await db.batch(stmts);
   return result;
 }
 
-export function generateNextCaseId(): string {
+export async function generateNextCaseId(db: D1Database): Promise<string> {
   const year = new Date().getFullYear();
   const prefix = `CASE-${year}-`;
-  const row = db
-    .prepare(
-      `SELECT case_id FROM cases WHERE case_id LIKE ? ORDER BY case_id DESC LIMIT 1`
-    )
-    .get(`${prefix}%`) as { case_id: string } | undefined;
+  const row = await db
+    .prepare(`SELECT case_id FROM cases WHERE case_id LIKE ? ORDER BY case_id DESC LIMIT 1`)
+    .bind(`${prefix}%`)
+    .first<{ case_id: string }>();
 
   let nextNum = 1;
   if (row) {
@@ -545,17 +510,7 @@ export function generateNextCaseId(): string {
   return `${prefix}${String(nextNum).padStart(4, '0')}`;
 }
 
-export function mapClientRow(row: {
-  client_id: string;
-  client_name: string;
-  contact_number: string;
-  address: string;
-  remarks: string;
-  created_by: string;
-  created_at: string;
-  updated_by: string;
-  updated_at: string;
-}): ClientProfile {
+export function mapClientRow(row: ClientRow): ClientProfile {
   return {
     clientId: row.client_id,
     clientName: row.client_name,

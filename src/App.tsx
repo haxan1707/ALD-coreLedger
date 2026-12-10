@@ -71,7 +71,13 @@ export default function App() {
     api
       .bootstrapStatus()
       .then((res) => setAdminConfigured(res.adminConfigured))
-      .catch(() => {})
+      .catch((err) => {
+        setSessionNotice(
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach backend API server. Verify Worker and D1 configuration.'
+        );
+      })
       .finally(() => setBootLoading(false));
   }, []);
 
@@ -117,7 +123,10 @@ export default function App() {
     const handlePageHide = () => {
       const tok = getAuthToken();
       if (tok && typeof navigator.sendBeacon === 'function') {
-        navigator.sendBeacon('/api/auth/logout-beacon', JSON.stringify({ token: tok }));
+        navigator.sendBeacon(
+          '/api/auth/logout-beacon',
+          new Blob([JSON.stringify({ token: tok })], { type: 'application/json' })
+        );
       }
     };
     window.addEventListener('pagehide', handlePageHide);

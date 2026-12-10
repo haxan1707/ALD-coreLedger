@@ -61,16 +61,39 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   }
 
   const res = await fetch(url, { ...options, headers });
-  const data = await res.json().catch(() => ({}));
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+
+  if (res.status === 204) {
+    return {} as T;
+  }
+
+  if (!contentType.includes('application/json')) {
+    const rawPreview = await res.text().catch(() => '');
+    const isHtml = contentType.includes('text/html') || rawPreview.trimStart().startsWith('<');
+    throw new ApiError(
+      isHtml
+        ? `API endpoint "${url}" returned HTML instead of JSON (HTTP ${res.status}). Ensure the Cloudflare Worker API is routed for /api/*.`
+        : `Unexpected non-JSON response from "${url}" (HTTP ${res.status}).`,
+      res.status || 502
+    );
+  }
+
+  let data: Record<string, unknown>;
+  try {
+    data = (await res.json()) as Record<string, unknown>;
+  } catch {
+    throw new ApiError(`Invalid JSON response returned from "${url}".`, res.status || 502);
+  }
+
   if (!res.ok) {
-    const message = data.error || `Request failed (${res.status})`;
+    const message = typeof data.error === 'string' ? data.error : `Request failed (${res.status})`;
     if (res.status === 401 && hadToken && !url.startsWith('/api/auth/login')) {
       sessionExpiredHandler?.(message);
     }
     throw new ApiError(message, res.status, {
-      code: data.code,
-      activeDevice: data.activeDevice,
-      lastActiveAt: data.lastActiveAt,
+      code: typeof data.code === 'string' ? data.code : undefined,
+      activeDevice: typeof data.activeDevice === 'string' ? data.activeDevice : undefined,
+      lastActiveAt: typeof data.lastActiveAt === 'string' ? data.lastActiveAt : undefined,
     });
   }
   return data as T;
@@ -547,7 +570,7 @@ export const api = {
       headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
       throw new ApiError(err.error || 'Failed to download backup.', res.status);
     }
     return res.blob();
