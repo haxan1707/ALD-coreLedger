@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "ald-coreledger-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "f24d0e05-bf61-4391-b03d-18e4e15235a8",
       "migrations_dir": "migrations"
     }
   ]
