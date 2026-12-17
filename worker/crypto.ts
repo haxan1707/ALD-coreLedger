@@ -92,3 +92,85 @@ export async function hashToken(token: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(token));
   return toHex(new Uint8Array(digest));
 }
+
+const textDecoder = new TextDecoder();
+
+async function importAesKeyFromMaterial(rawSecret: string): Promise<CryptoKey> {
+  const digest = await crypto.subtle.digest('SHA-256', textEncoder.encode(rawSecret));
+  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, [
+    'encrypt',
+    'decrypt',
+  ]);
+}
+
+export async function resolveClientEncryptionSecret(
+  db: D1Database,
+  envSecret?: string
+): Promise<string> {
+  const trimmedEnv = String(envSecret || '').trim();
+  if (trimmedEnv) {
+    return trimmedEnv;
+  }
+
+  const settingKey = 'client_secret_master_key';
+  const existing = await db
+    .prepare('SELECT value FROM settings WHERE key = ?')
+    .bind(settingKey)
+    .first<{ value: string }>();
+  if (existing?.value) {
+    return existing.value;
+  }
+
+  const generated = generateTokenHex(32);
+  const now = new Date().toISOString();
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO settings (key, value, updated_by, updated_at) VALUES (?, ?, 'SYSTEM', ?)`
+    )
+    .bind(settingKey, generated, now)
+    .run();
+
+  const finalRow = await db
+    .prepare('SELECT value FROM settings WHERE key = ?')
+    .bind(settingKey)
+    .first<{ value: string }>();
+  return finalRow?.value || generated;
+}
+
+export async function encryptClientSecret(plaintext: string, masterSecret: string): Promise<string> {
+  const key = await importAesKeyFromMaterial(masterSecret);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const cipherBuffer = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource },
+    key,
+    textEncoder.encode(plaintext)
+  );
+  return `aesgcm$1$${toHex(iv)}$${toHex(new Uint8Array(cipherBuffer))}`;
+}
+
+export async function decryptClientSecret(
+  encrypted: string | null | undefined,
+  masterSecret: string
+): Promise<string> {
+  if (!encrypted) return '';
+  const parts = String(encrypted).split('$');
+  if (parts.length !== 4 || parts[0] !== 'aesgcm' || parts[1] !== '1') {
+    return '';
+  }
+  const iv = fromHex(parts[2]);
+  const cipherBytes = fromHex(parts[3]);
+  if (!iv || !cipherBytes) return '';
+  try {
+    const key = await importAesKeyFromMaterial(masterSecret);
+    const plainBuffer = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as BufferSource },
+      key,
+      cipherBytes as BufferSource
+    );
+    return textDecoder.decode(plainBuffer);
+  } catch {
+    return '';
+  }
+}
+

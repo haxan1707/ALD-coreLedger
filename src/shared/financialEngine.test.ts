@@ -4,9 +4,10 @@ import {
   calculateCaseValuation,
   calculatePropertyChangeImpact,
   computeCaseFinancials,
+  computeClientOutstandingReceipt,
+  computeDailyBalanceHistory,
   computeDailyBalanceSummary,
   computeDailyCompanyProfit,
-  computeDailyGainHistory,
   formatCNICDisplay,
   formatCNICInput,
   formatMobileDisplay,
@@ -576,15 +577,15 @@ test('Additional Client Expenses update Client Balance without changing Original
   assert.equal(day3Profit.companyProfitBalance, 10000);
 });
 
-test('Multi-day Net Gain, Cash+Bank combination, transfer exclusion, gap-day carryforward, and historical correction recalculation', () => {
+test('Multi-day Closing Balance, Cash+Bank combination, transfer exclusion, gap-day carryforward, and historical correction recalculation (without Gain)', () => {
   const txs: LedgerTransaction[] = [
     // Day 1: Cash receipt 50,000 + Bank receipt 30,000 + Transfer 10,000 Cash->Bank + Registration Fee 15,000 (Cash)
-    // Net Gain = (50,000 + 30,000) - 15,000 = +65,000; Transfer excluded from receipts/expenses/net gain
+    // Today's Closing = 0 + 80,000 - 15,000 = 65,000; Transfer excluded from income/expenses
     makeTx({ id: 1, txDate: '2026-12-01', direction: 'INCOME', entryType: 'Client Payment', amount: 50000, paymentMethod: 'Cash' }),
     makeTx({ id: 2, txDate: '2026-12-01', direction: 'INCOME', entryType: 'Walking Client Income', amount: 30000, paymentMethod: 'Bank', caseId: null, clientId: null }),
     makeTx({ id: 3, txDate: '2026-12-01', direction: 'TRANSFER', entryType: 'Cash to Bank', amount: 10000, paymentMethod: 'Direct' }),
     makeTx({ id: 4, txDate: '2026-12-01', direction: 'EXPENSE', entryType: 'Registration Fee', amount: 15000, paidBy: 'Office Account', paymentMethod: 'Cash' }),
-    // Day 2: CEO Account direct expense 20,000 does NOT reduce Cash/Bank, Office Bank Gain Tax 25,000 reduces Net Gain, older Client Payment 10,000 increases Net Gain
+    // Day 2: CEO Account direct expense 20,000 does NOT reduce Cash/Bank, Office Bank Gain Tax 25,000 counts in Expenses, Client Payment 10,000 counts in Income
     makeTx({ id: 5, txDate: '2026-12-02', direction: 'INCOME', entryType: 'Client Payment', amount: 10000, paymentMethod: 'Cash' }),
     makeTx({ id: 6, txDate: '2026-12-02', direction: 'EXPENSE', entryType: 'Gain Tax', amount: 25000, paidBy: 'Office Account', paymentMethod: 'Bank' }),
     makeTx({ id: 7, txDate: '2026-12-02', direction: 'EXPENSE', entryType: 'Advance Tax', amount: 20000, paidBy: 'CEO Account', paymentMethod: 'Direct' }),
@@ -592,13 +593,15 @@ test('Multi-day Net Gain, Cash+Bank combination, transfer exclusion, gap-day car
     makeTx({ id: 8, txDate: '2026-12-05', direction: 'EXPENSE', entryType: 'Office Expense', amount: 5000, paidBy: 'Office Account', paymentMethod: 'Cash', caseId: null, clientId: null }),
   ];
 
-  const hist = computeDailyGainHistory(txs);
+  const hist = computeDailyBalanceHistory(txs);
   assert.equal(hist.days.length, 3);
+  assert.equal('totalGainAllDays' in hist, false);
+  assert.equal('dailyNetGain' in hist.days[0], false);
+
   assert.equal(hist.days[0].date, '2026-12-01');
   assert.equal(hist.days[0].openingBalance, 0);
   assert.equal(hist.days[0].totalReceipts, 80000);
   assert.equal(hist.days[0].totalExpenses, 15000);
-  assert.equal(hist.days[0].dailyNetGain, 65000);
   assert.equal(hist.days[0].closingBalance, 65000);
   assert.equal(hist.days[0].cashClosing, 25000); // 50k - 10k transfer - 15k exp
   assert.equal(hist.days[0].bankClosing, 40000); // 30k + 10k transfer
@@ -607,33 +610,30 @@ test('Multi-day Net Gain, Cash+Bank combination, transfer exclusion, gap-day car
   assert.equal(hist.days[1].openingBalance, 65000);
   assert.equal(hist.days[1].totalReceipts, 10000);
   assert.equal(hist.days[1].totalExpenses, 25000);
-  assert.equal(hist.days[1].dailyNetGain, -15000);
   assert.equal(hist.days[1].closingBalance, 50000);
 
   assert.equal(hist.days[2].date, '2026-12-05');
   assert.equal(hist.days[2].openingBalance, 50000);
-  assert.equal(hist.days[2].dailyNetGain, -5000);
   assert.equal(hist.days[2].closingBalance, 45000);
-  assert.equal(hist.totalGainAllDays, 45000);
+  assert.equal(hist.currentClosingBalance, 45000);
 
   // Gap day 2026-12-04 summary also matches 2026-12-02 closing
   const gapSummary = computeDailyBalanceSummary('2026-12-04', txs);
   assert.equal(gapSummary.previousDayClosing, 50000);
   assert.equal(gapSummary.openingBalance, 50000);
   assert.equal(gapSummary.closingBalance, 50000);
-  assert.equal(gapSummary.netGain, 0);
+  assert.equal('netGain' in gapSummary, false);
 
   // Historical correction on Day 1: increase Cash receipt from 50,000 -> 70,000 (+20,000)
-  // All subsequent days' opening/closing and Total Gain (All Days) update automatically
+  // All subsequent days' opening/closing update automatically
   const correctedTxs = txs.map((t) => (t.id === 1 ? { ...t, amount: 70000 } : t));
-  const correctedHist = computeDailyGainHistory(correctedTxs);
-  assert.equal(correctedHist.days[0].dailyNetGain, 85000);
+  const correctedHist = computeDailyBalanceHistory(correctedTxs);
   assert.equal(correctedHist.days[0].closingBalance, 85000);
   assert.equal(correctedHist.days[1].openingBalance, 85000);
   assert.equal(correctedHist.days[1].closingBalance, 70000);
   assert.equal(correctedHist.days[2].openingBalance, 70000);
   assert.equal(correctedHist.days[2].closingBalance, 65000);
-  assert.equal(correctedHist.totalGainAllDays, 65000);
+  assert.equal(correctedHist.currentClosingBalance, 65000);
 });
 
 test('Stamp Duty with Additional Charges tracks base Stamp Duty, increases client receivable once, and isolates Walk-in Stamp Duty', () => {
@@ -693,11 +693,11 @@ test('Stamp Duty with Additional Charges tracks base Stamp Duty, increases clien
   assert.equal(caseFin.totalExpensesPaid, 51500); // 27,500 + 12,500 + 11,500
   assert.equal(caseFin.companyProfit, 10000); // Original profit stays intact
 
-  // Daily Net Gain uses full total payments (11,500 + 7,000 + 40,000 = 58,500 expenses vs 60,000 receipt -> +1,500)
+  // Daily Receipt Closing uses full total payments (11,500 + 7,000 + 40,000 = 58,500 expenses vs 60,000 income -> 1,500 closing)
   const daily = computeDailyBalanceSummary('2026-12-01', txs);
   assert.equal(daily.totalReceipts, 60000);
   assert.equal(daily.totalPayments, 58500);
-  assert.equal(daily.netGain, 1500);
+  assert.equal(daily.closingBalance, 1500);
 
   // Client later reimburses the 1,500 Additional Charges
   const afterReimburse = computeCaseFinancials(budget, [
@@ -714,6 +714,189 @@ test('Stamp Duty with Additional Charges tracks base Stamp Duty, increases clien
   assert.equal(afterReimburse.clientBalance, 0);
   assert.equal(afterReimburse.additionalExpensePaid, 1500);
   assert.equal(afterReimburse.clientPaid, 61500);
+});
+
+test('CEO funding is excluded from Today Income and Daily Closing while preserved in Cash/Bank, and Deposit to CEO reduces Closing & Cash/Bank', () => {
+  const txs: LedgerTransaction[] = [
+    // Day 1: CEO puts 100,000 into Bank + Client pays 40,000 in Cash + Company pays Stamp Duty 10,000 Cash
+    makeTx({ id: 1, txDate: '2026-12-01', direction: 'INCOME', entryType: 'CEO Funds Received', amount: 100000, paymentMethod: 'Bank', caseId: null, clientId: null }),
+    makeTx({ id: 2, txDate: '2026-12-01', direction: 'INCOME', entryType: 'Client Payment', amount: 40000, paymentMethod: 'Cash' }),
+    makeTx({ id: 3, txDate: '2026-12-01', direction: 'EXPENSE', entryType: 'Stamp Duty', amount: 10000, paidBy: 'Office Account', paymentMethod: 'Cash' }),
+    // Day 2: Company transfers 25,000 from Bank to CEO using "Deposit to CEO"
+    makeTx({ id: 4, txDate: '2026-12-02', direction: 'EXPENSE', entryType: 'Deposit to CEO', amount: 25000, paidBy: 'Office Account', paymentMethod: 'Bank', caseId: null, clientId: null }),
+  ];
+
+  const day1 = computeDailyBalanceSummary('2026-12-01', txs);
+  assert.equal(day1.previousDayClosing, 0);
+  assert.equal(day1.totalReceipts, 40000); // CEO Funds Received excluded!
+  assert.equal(day1.totalPayments, 10000);
+  assert.equal(day1.closingBalance, 30000); // 0 + 40,000 - 10,000
+  assert.equal(day1.ceoFundingBank, 100000);
+  assert.equal(day1.ceoFundingTotal, 100000);
+  assert.equal(day1.cashClosing, 30000);
+  assert.equal(day1.bankClosing, 100000); // Physical Bank includes CEO funding!
+
+  const day2 = computeDailyBalanceSummary('2026-12-02', txs);
+  assert.equal(day2.previousDayClosing, 30000); // Carries forward Daily Closing, NOT Cash+Bank
+  assert.equal(day2.totalReceipts, 0);
+  assert.equal(day2.totalPayments, 25000); // Deposit to CEO counts in Today's Expenses
+  assert.equal(day2.closingBalance, 5000); // 30,000 + 0 - 25,000
+  assert.equal(day2.cashClosing, 30000);
+  assert.equal(day2.bankClosing, 75000); // 100,000 - 25,000
+
+  const hist = computeDailyBalanceHistory(txs);
+  assert.equal(hist.days.length, 2);
+  assert.equal(hist.days[0].closingBalance, 30000);
+  assert.equal(hist.days[1].openingBalance, 30000);
+  assert.equal(hist.days[1].totalExpenses, 25000);
+  assert.equal(hist.days[1].closingBalance, 5000);
+  assert.equal(hist.currentClosingBalance, 5000);
+});
+
+test('Client Outstanding Receipt qualifies completed cases with unpaid client balance OR unpaid taxes/fees, groups per client, and excludes settled or OPEN cases', () => {
+  const cases = [
+    // Case 1 (Client A): COMPLETED, Client Remaining = 20,000, Taxes Remaining = 0 -> QUALIFIES
+    {
+      caseId: 'CASE-2026-0001',
+      applicationId: 'APP-01',
+      clientId: '35202-1111111-1',
+      clientName: 'Ali Khan',
+      mouza: 'Johar',
+      caseStatus: 'COMPLETED' as const,
+      createdAt: '2026-12-01T09:00:00Z',
+      completedAt: '2026-12-05T10:00:00Z',
+      sellerGainTax: 27500,
+      purchaserAdvanceTax: 12500,
+      stampDuty: 10000,
+      registrationFee: 0,
+      applicationFee: 0,
+      verificationFee: 0,
+      otherCharges: 10000,
+      originalGrandTotal: 60000,
+      budgetedOptionalFees: 10000,
+    },
+    // Case 2 (Client A): COMPLETED, Client Remaining = 0, Taxes Remaining = 15,000 -> QUALIFIES (multi-case client!)
+    {
+      caseId: 'CASE-2026-0002',
+      applicationId: 'APP-02',
+      clientId: '35202-1111111-1',
+      clientName: 'Ali Khan',
+      mouza: 'Model Town',
+      caseStatus: 'COMPLETED' as const,
+      createdAt: '2026-12-02T09:00:00Z',
+      completedAt: '2026-12-06T10:00:00Z',
+      sellerGainTax: 27500,
+      purchaserAdvanceTax: 12500,
+      stampDuty: 10000,
+      registrationFee: 5000,
+      applicationFee: 0,
+      verificationFee: 0,
+      otherCharges: 0,
+      originalGrandTotal: 55000,
+      budgetedOptionalFees: 5000,
+    },
+    // Case 3 (Client B): COMPLETED, 100% client paid & 100% taxes/fees paid -> EXCLUDED
+    {
+      caseId: 'CASE-2026-0003',
+      applicationId: 'APP-03',
+      clientId: '35202-2222222-2',
+      clientName: 'Bilal Tariq',
+      mouza: 'DHA',
+      caseStatus: 'COMPLETED' as const,
+      createdAt: '2026-12-02T09:00:00Z',
+      completedAt: '2026-12-06T10:00:00Z',
+      sellerGainTax: 20000,
+      purchaserAdvanceTax: 10000,
+      stampDuty: 5000,
+      registrationFee: 0,
+      applicationFee: 0,
+      verificationFee: 0,
+      otherCharges: 5000,
+      originalGrandTotal: 40000,
+      budgetedOptionalFees: 5000,
+    },
+    // Case 4 (Client C): OPEN -> EXCLUDED even though unpaid
+    {
+      caseId: 'CASE-2026-0004',
+      applicationId: 'APP-04',
+      clientId: '35202-3333333-3',
+      clientName: 'Usman Raza',
+      mouza: 'Bahria',
+      caseStatus: 'OPEN' as const,
+      createdAt: '2026-12-03T09:00:00Z',
+      completedAt: '',
+      sellerGainTax: 20000,
+      purchaserAdvanceTax: 10000,
+      stampDuty: 5000,
+      registrationFee: 0,
+      applicationFee: 0,
+      verificationFee: 0,
+      otherCharges: 0,
+      originalGrandTotal: 35000,
+      budgetedOptionalFees: 0,
+    },
+  ];
+
+  const txs: LedgerTransaction[] = [
+    // Case 1: Client paid 40k/60k (Rem 20k); all taxes (50k) + otherCharges (10k) paid (Taxes Rem 0)
+    makeTx({ id: 1, txDate: '2026-12-02', direction: 'INCOME', entryType: 'Client Payment', amount: 40000, caseId: 'CASE-2026-0001', clientId: '35202-1111111-1' }),
+    makeTx({ id: 2, txDate: '2026-12-02', direction: 'EXPENSE', entryType: 'Gain Tax', amount: 27500, paidBy: 'Office Account', caseId: 'CASE-2026-0001', clientId: '35202-1111111-1' }),
+    makeTx({ id: 3, txDate: '2026-12-02', direction: 'EXPENSE', entryType: 'Advance Tax', amount: 12500, paidBy: 'Office Account', caseId: 'CASE-2026-0001', clientId: '35202-1111111-1' }),
+    makeTx({ id: 4, txDate: '2026-12-02', direction: 'EXPENSE', entryType: 'Stamp Duty', amount: 10000, paidBy: 'Office Account', caseId: 'CASE-2026-0001', clientId: '35202-1111111-1' }),
+    makeTx({ id: 5, txDate: '2026-12-02', direction: 'EXPENSE', entryType: 'Other Charges', amount: 10000, paidBy: 'Office Account', caseId: 'CASE-2026-0001', clientId: '35202-1111111-1' }),
+    // Case 2: Client paid full 55k (Rem 0); Gain Tax + Advance Tax paid (40k/55k -> Stamp 10k + Reg 5k = 15k Taxes Rem)
+    makeTx({ id: 6, txDate: '2026-12-03', direction: 'INCOME', entryType: 'Client Payment', amount: 55000, caseId: 'CASE-2026-0002', clientId: '35202-1111111-1' }),
+    makeTx({ id: 7, txDate: '2026-12-03', direction: 'EXPENSE', entryType: 'Gain Tax', amount: 27500, paidBy: 'Office Account', caseId: 'CASE-2026-0002', clientId: '35202-1111111-1' }),
+    makeTx({ id: 8, txDate: '2026-12-03', direction: 'EXPENSE', entryType: 'Advance Tax', amount: 12500, paidBy: 'Office Account', caseId: 'CASE-2026-0002', clientId: '35202-1111111-1' }),
+    // Future payment on 2026-12-10 should NOT apply when reporting as of 2026-12-07
+    makeTx({ id: 9, txDate: '2026-12-10', direction: 'INCOME', entryType: 'Client Payment', amount: 20000, caseId: 'CASE-2026-0001', clientId: '35202-1111111-1' }),
+    // Case 3: Settled completely
+    makeTx({ id: 10, txDate: '2026-12-04', direction: 'INCOME', entryType: 'Client Payment', amount: 40000, caseId: 'CASE-2026-0003', clientId: '35202-2222222-2' }),
+    makeTx({ id: 11, txDate: '2026-12-04', direction: 'EXPENSE', entryType: 'Gain Tax', amount: 20000, paidBy: 'Office Account', caseId: 'CASE-2026-0003', clientId: '35202-2222222-2' }),
+    makeTx({ id: 12, txDate: '2026-12-04', direction: 'EXPENSE', entryType: 'Advance Tax', amount: 10000, paidBy: 'Office Account', caseId: 'CASE-2026-0003', clientId: '35202-2222222-2' }),
+    makeTx({ id: 13, txDate: '2026-12-04', direction: 'EXPENSE', entryType: 'Stamp Duty', amount: 5000, paidBy: 'Office Account', caseId: 'CASE-2026-0003', clientId: '35202-2222222-2' }),
+    makeTx({ id: 14, txDate: '2026-12-04', direction: 'EXPENSE', entryType: 'Other Charges', amount: 5000, paidBy: 'Office Account', caseId: 'CASE-2026-0003', clientId: '35202-2222222-2' }),
+  ];
+
+  const reportAsOf7 = computeClientOutstandingReceipt({
+    asOfDate: '2026-12-07',
+    utcToday: '2026-12-16',
+    cases,
+    transactions: txs,
+  });
+
+  assert.equal(reportAsOf7.clients.length, 1);
+  assert.equal(reportAsOf7.clients[0].clientId, '35202-1111111-1');
+  assert.equal(reportAsOf7.clients[0].cases.length, 2);
+  assert.equal(reportAsOf7.clients[0].cases[0].clientRemainingBalance, 20000);
+  assert.equal(reportAsOf7.clients[0].cases[0].taxesFeesRemaining, 0);
+  assert.equal(reportAsOf7.clients[0].cases[1].clientRemainingBalance, 0);
+  assert.equal(reportAsOf7.clients[0].cases[1].taxesFeesRemaining, 15000);
+
+  // Combined totals for Client A keep client remaining (20k) strictly separate from taxes/fees remaining (15k)
+  assert.equal(reportAsOf7.clients[0].combinedTotals.caseTotalAmount, 115000);
+  assert.equal(reportAsOf7.clients[0].combinedTotals.clientTotalPaid, 95000);
+  assert.equal(reportAsOf7.clients[0].combinedTotals.clientRemainingBalance, 20000);
+  assert.equal(reportAsOf7.clients[0].combinedTotals.totalTaxesFees, 115000);
+  assert.equal(reportAsOf7.clients[0].combinedTotals.taxesFeesPaid, 100000);
+  assert.equal(reportAsOf7.clients[0].combinedTotals.taxesFeesRemaining, 15000);
+
+  assert.equal(reportAsOf7.overallTotals.clientCount, 1);
+  assert.equal(reportAsOf7.overallTotals.caseCount, 2);
+  assert.equal(reportAsOf7.overallTotals.clientRemainingBalance, 20000);
+  assert.equal(reportAsOf7.overallTotals.taxesFeesRemaining, 15000);
+
+  // As of 2026-12-12 (after Case 1 client payment of 20,000), only Case 2 remains qualifying!
+  const reportAsOf12 = computeClientOutstandingReceipt({
+    asOfDate: '2026-12-12',
+    utcToday: '2026-12-16',
+    cases,
+    transactions: txs,
+  });
+  assert.equal(reportAsOf12.clients[0].cases.length, 1);
+  assert.equal(reportAsOf12.clients[0].cases[0].caseId, 'CASE-2026-0002');
+  assert.equal(reportAsOf12.overallTotals.clientRemainingBalance, 0);
+  assert.equal(reportAsOf12.overallTotals.taxesFeesRemaining, 15000);
 });
 
 

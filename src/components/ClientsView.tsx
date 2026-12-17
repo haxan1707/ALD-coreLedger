@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Edit3, Plus, Save, Search, User } from 'lucide-react';
+import { ArrowLeft, Edit3, Eye, EyeOff, Plus, Save, Search, User } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { clearDraft, loadDraft, saveDraft } from '../lib/draftStorage.ts';
 import {
@@ -10,6 +10,7 @@ import {
   isValidPakistaniMobile,
 } from '../shared/financialEngine.ts';
 import type { CaseRecord, ClientProfile } from '../shared/types.ts';
+import { PasswordInput } from './PasswordInput.tsx';
 
 interface ClientsViewProps {
   username: string;
@@ -63,6 +64,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   // Edit client profile state
   const [editingClient, setEditingClient] = useState(false);
   const [editClientId, setEditClientId] = useState('');
+  const [editExternalPassword, setEditExternalPassword] = useState('');
   const [editClientName, setEditClientName] = useState('');
   const [editContactNumber, setEditContactNumber] = useState('');
   const [editAddress, setEditAddress] = useState('');
@@ -70,9 +72,11 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   const [editError, setEditError] = useState<string | null>(null);
   const [editNotice, setEditNotice] = useState<string | null>(null);
   const [editSaving, setEditSaving] = useState(false);
+  const [revealPassword, setRevealPassword] = useState(false);
 
-  // Form state
+  // Form state (password is intentionally never saved in localStorage drafts)
   const [clientId, setClientId] = useState(savedDraft?.clientId || '');
+  const [externalPassword, setExternalPassword] = useState('');
   const [clientName, setClientName] = useState(savedDraft?.clientName || '');
   const [contactNumber, setContactNumber] = useState(savedDraft?.contactNumber || '');
   const [address, setAddress] = useState(savedDraft?.address || '');
@@ -124,6 +128,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
 
   const syncEditFields = (cl: ClientProfile) => {
     setEditClientId(cl.clientId);
+    setEditExternalPassword(cl.externalPassword || '');
     setEditClientName(cl.clientName);
     setEditContactNumber(cl.contactNumber);
     setEditAddress(cl.address);
@@ -131,9 +136,11 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
   };
 
   useEffect(() => {
+    setRevealPassword(false);
     if (!selectedClientId) {
       setProfileData(null);
       setEditingClient(false);
+      setEditExternalPassword('');
       setEditError(null);
       return;
     }
@@ -170,6 +177,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       setEditError('Client Name and Address are required.');
       return;
     }
+    if (profileData.client.hasExternalPassword && !editExternalPassword.trim()) {
+      setEditError('Informational Client Password cannot be blank once set.');
+      return;
+    }
 
     setEditSaving(true);
     try {
@@ -179,6 +190,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         contactNumber: editContactNumber,
         address: editAddress.trim(),
         remarks: editRemarks.trim(),
+        ...(editExternalPassword.trim() ? { externalPassword: editExternalPassword } : {}),
         expectedUpdatedAt: profileData.client.updatedAt,
       });
       await loadClients(searchQuery);
@@ -190,6 +202,7 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         syncEditFields(refreshed.client);
       }
       setEditingClient(false);
+      setRevealPassword(false);
       setEditNotice(
         'Client Profile updated and recorded in Audit Log. Historical case details and transaction snapshots remain unchanged.'
       );
@@ -207,6 +220,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
       setFormError('Client ID must be a valid 13-digit Pakistani CNIC (XXXXX-XXXXXXX-X).');
       return;
     }
+    if (!externalPassword.trim()) {
+      setFormError('Password is required when creating a client profile.');
+      return;
+    }
     if (!isValidPakistaniMobile(contactNumber)) {
       setFormError('Contact Number must be a valid Pakistani mobile number (03XX-XXXXXXX).');
       return;
@@ -219,8 +236,10 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
         contactNumber,
         address,
         remarks,
+        externalPassword,
       });
       setClientId('');
+      setExternalPassword('');
       setClientName('');
       setContactNumber('');
       setAddress('');
@@ -334,6 +353,26 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 </div>
 
                 <div>
+                  <PasswordInput
+                    id="edit-client-password"
+                    label={
+                      client.hasExternalPassword
+                        ? 'Password (Informational Record)'
+                        : 'Password (Optional for Legacy Record)'
+                    }
+                    value={editExternalPassword}
+                    onChange={setEditExternalPassword}
+                    placeholder={
+                      client.hasExternalPassword
+                        ? 'Update recorded password'
+                        : 'Set informational password'
+                    }
+                    required={Boolean(client.hasExternalPassword)}
+                    autoComplete="off"
+                  />
+                </div>
+
+                <div>
                   <label htmlFor="edit-client-name" className="block text-xs font-medium text-slate-700 mb-1">
                     Client Name
                   </label>
@@ -363,7 +402,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
+              </div>
 
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="edit-client-address" className="block text-xs font-medium text-slate-700 mb-1">
                     Address
@@ -377,20 +418,20 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
-              </div>
 
-              <div>
-                <label htmlFor="edit-client-remarks" className="block text-xs font-medium text-slate-700 mb-1">
-                  Remarks (Optional)
-                </label>
-                <input
-                  id="edit-client-remarks"
-                  type="text"
-                  value={editRemarks}
-                  onChange={(e) => setEditRemarks(e.target.value)}
-                  placeholder="Optional profile notes"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
+                <div>
+                  <label htmlFor="edit-client-remarks" className="block text-xs font-medium text-slate-700 mb-1">
+                    Remarks (Optional)
+                  </label>
+                  <input
+                    id="edit-client-remarks"
+                    type="text"
+                    value={editRemarks}
+                    onChange={(e) => setEditRemarks(e.target.value)}
+                    placeholder="Optional profile notes"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-1">
@@ -417,10 +458,47 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
               </div>
             </form>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
               <div>
                 <div className="text-xs text-slate-500">Contact Number</div>
                 <div className="mt-1 font-mono text-slate-900">{client.contactNumber}</div>
+              </div>
+              <div>
+                <div className="text-xs text-slate-500">Password (Informational)</div>
+                <div className="mt-1 flex items-center gap-2">
+                  {client.hasExternalPassword ? (
+                    <>
+                      <span
+                        data-testid="client-password-value"
+                        className="font-mono text-slate-900 select-all"
+                      >
+                        {revealPassword ? client.externalPassword || '••••••••' : '••••••••'}
+                      </span>
+                      {client.externalPassword !== undefined && (
+                        <button
+                          type="button"
+                          onClick={() => setRevealPassword((v) => !v)}
+                          aria-label={revealPassword ? 'Hide client password' : 'Reveal client password'}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          {revealPassword ? (
+                            <>
+                              <EyeOff className="w-3 h-3" />
+                              <span>Hide</span>
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="w-3 h-3" />
+                              <span>Reveal</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-xs text-slate-500 italic">Not set (legacy record)</span>
+                  )}
+                </div>
               </div>
               <div>
                 <div className="text-xs text-slate-500">Address</div>
@@ -600,6 +678,18 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
             </div>
 
             <div>
+              <PasswordInput
+                id="new-client-password"
+                label="Password (Informational — Not for CoreLedger Login)"
+                value={externalPassword}
+                onChange={setExternalPassword}
+                placeholder="Enter client record password"
+                required
+                autoComplete="off"
+              />
+            </div>
+
+            <div>
               <label htmlFor="new-client-name" className="block text-sm font-medium text-slate-700 mb-1.5">
                 Client Name
               </label>
@@ -630,7 +720,9 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
+          </div>
 
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label htmlFor="new-client-address" className="block text-sm font-medium text-slate-700 mb-1.5">
                 Address
@@ -645,20 +737,20 @@ export const ClientsView: React.FC<ClientsViewProps> = ({
                 className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
-          </div>
 
-          <div>
-            <label htmlFor="new-client-remarks" className="block text-sm font-medium text-slate-700 mb-1.5">
-              Remarks (Optional)
-            </label>
-            <input
-              id="new-client-remarks"
-              type="text"
-              value={remarks}
-              onChange={(e) => setRemarks(e.target.value)}
-              placeholder="Optional profile notes"
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-            />
+            <div>
+              <label htmlFor="new-client-remarks" className="block text-sm font-medium text-slate-700 mb-1.5">
+                Remarks (Optional)
+              </label>
+              <input
+                id="new-client-remarks"
+                type="text"
+                value={remarks}
+                onChange={(e) => setRemarks(e.target.value)}
+                placeholder="Optional profile notes"
+                className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-2">

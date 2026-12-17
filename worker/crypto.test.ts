@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateTokenHex, hashSecret, hashToken, verifySecret } from './crypto.ts';
+import {
+  decryptClientSecret,
+  encryptClientSecret,
+  generateTokenHex,
+  hashSecret,
+  hashToken,
+  verifySecret,
+} from './crypto.ts';
 
 test('hashSecret & verifySecret use PBKDF2-SHA256 and validate correctly', async () => {
   const hash1 = await hashSecret('StrongPass123!');
@@ -26,4 +33,18 @@ test('generateTokenHex and hashToken produce deterministic SHA-256 digests', asy
   assert.equal(digest1.length, 64);
   assert.equal(digest1, digest2);
   assert.notEqual(digest1, await hashToken(tokB));
+});
+
+test('encryptClientSecret & decryptClientSecret protect client informational passwords via AES-GCM', async () => {
+  const master = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  const enc1 = await encryptClientSecret('ClientPortal#99', master);
+  const enc2 = await encryptClientSecret('ClientPortal#99', master);
+
+  assert.ok(enc1.startsWith('aesgcm$1$'));
+  assert.notEqual(enc1, enc2, 'IV must be unique per encryption');
+  assert.equal(await decryptClientSecret(enc1, master), 'ClientPortal#99');
+  assert.equal(await decryptClientSecret(enc2, master), 'ClientPortal#99');
+  assert.equal(await decryptClientSecret(enc1, 'wrong-master-key'), '');
+  assert.equal(await decryptClientSecret(null, master), '');
+  assert.equal(await decryptClientSecret('invalid-cipher', master), '');
 });

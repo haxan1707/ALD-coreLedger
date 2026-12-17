@@ -1,9 +1,13 @@
 import { Hono } from 'hono';
 import {
+  EXPENSE_CATEGORY_ORDER,
+  computeClientOutstandingReceipt,
+  computeDailyBalanceHistory,
   computeDailyBalanceSummary,
-  computeDailyGainHistory,
   getCaseChargePayableInfo,
+  getOfficeExpensePortion,
   hasFinancialAccess,
+  isNonCompanyFundingIncome,
   roundMoney,
   validateCaseChargePayment,
   validateOfficeAccountBalance,
@@ -43,7 +47,7 @@ import {
   recomputeAndValidateCaseLedger,
   syncDailyBalancesSnapshot,
 } from '../ledgerService.ts';
-import type { AppEnv, CaseRow, TxRow } from '../types.ts';
+import type { AppEnv, CaseRow, ClientRow, TxRow } from '../types.ts';
 
 function todayISO(): string {
   const now = new Date();
@@ -382,6 +386,7 @@ export function registerLedgerReportAndSettingRoutes(app: Hono<AppEnv>): void {
         'Office Expense',
         'CEO Repayment',
         'Manager Repayment',
+        'Deposit to CEO',
         'Other Expense',
       ];
       const validTypes = [
@@ -451,7 +456,12 @@ export function registerLedgerReportAndSettingRoutes(app: Hono<AppEnv>): void {
         );
       }
 
-      if ((entryType === 'CEO Repayment' || entryType === 'Manager Repayment') && paidBy !== 'Office Account') {
+      if (
+        (entryType === 'CEO Repayment' ||
+          entryType === 'Manager Repayment' ||
+          entryType === 'Deposit to CEO') &&
+        paidBy !== 'Office Account'
+      ) {
         return c.json(
           { error: `${entryType} must be paid from Office Account (Cash or Bank).` },
           400
@@ -663,6 +673,8 @@ export function registerLedgerReportAndSettingRoutes(app: Hono<AppEnv>): void {
               );
             }
             accountAffected = `Office ${effectiveMethod} → Manager Payable`;
+          } else if (entryType === 'Deposit to CEO') {
+            accountAffected = `Office ${effectiveMethod} → Deposit to CEO`;
           } else if (paidBy === 'Office Account') {
             accountAffected = `Office ${effectiveMethod}`;
           }
@@ -950,6 +962,171 @@ export function registerLedgerReportAndSettingRoutes(app: Hono<AppEnv>): void {
 
     return c.json({ transaction: mapped }, 201);
   });
+
+  app.get('/api/transactions/deposit-to-ceo', requireAuth, async (c) => {
+    const user = c.get('user')!;
+    const canView =
+      hasModulePermission(user, 'accounts', 'View') ||
+      hasModulePermission(user, 'financialAccounts', 'View') ||
+      hasModulePermission(user, 'transactionLedger', 'View') ||
+      hasModulePermission(user, 'reports', 'View');
+    if (!canView) {
+      return c.json({ error: 'Not authorized to view Deposit to CEO transactions.' }, 403);
+    }
+
+    const { results } = await c.env.DB.prepare(
+      `SELECT * FROM transactions
+       WHERE entry_type = 'Deposit to CEO' AND status != 'DELETED'
+       ORDER BY tx_date DESC, id DESC`
+    ).all<TxRow>();
+    return c.json({ transactions: (results || []).map(mapTxRow) });
+  });
+
+  app.post(
+    '/api/transactions/deposit-to-ceo',
+    requireAuth,
+    requirePermission('accounts', 'Add'),
+    async (c) => {
+      const body = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
+      const { txDate, amount, paymentMethod, description, referenceNumber, remarks } = body || {};
+
+      const cleanDate = String(txDate || todayISO()).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+        return c.json({ error: 'Valid Date (YYYY-MM-DD) is required.' }, 400);
+      }
+
+      const cleanAmt = roundMoney(Number(amount));
+      if (!Number.isFinite(cleanAmt) || cleanAmt <= 0) {
+        return c.json({ error: 'Amount must be greater than zero.' }, 400);
+      }
+
+      if (paymentMethod !== 'Cash' && paymentMethod !== 'Bank') {
+        return c.json({ error: 'Payment Source must be Bank or Cash.' }, 400);
+      }
+
+      const cleanDesc = String(description || '').trim();
+      if (!cleanDesc) {
+        return c.json({ error: 'Description is required for Deposit to CEO.' }, 400);
+      }
+
+      const cleanRef = referenceNumber ? String(referenceNumber).trim() : null;
+      const cleanRemarks = remarks ? String(remarks).trim() : null;
+
+      if (cleanRef) {
+        const dupRef = await c.env.DB.prepare(
+          `SELECT id FROM transactions WHERE reference_number = ? AND status != 'DELETED'`
+        )
+          .bind(cleanRef)
+          .first<{ id: number }>();
+        if (dupRef) {
+          return c.json(
+            {
+              error: `Duplicate Reference/Transaction Number "${cleanRef}" already exists on transaction #${dupRef.id}.`,
+            },
+            409
+          );
+        }
+      }
+
+      const activeTxs = await getAllActiveTransactions(c.env.DB);
+      const balancesAsOfDate = await computeGlobalAccountBalances(c.env.DB, cleanDate, activeTxs);
+      const currentBalances = await computeGlobalAccountBalances(c.env.DB, undefined, activeTxs);
+
+      const balCheck = validateOfficeAccountBalance({
+        paidBy: 'Office Account',
+        paymentMethod,
+        amount: cleanAmt,
+        availableCash: Math.min(balancesAsOfDate.officeCash, currentBalances.officeCash),
+        availableBank: Math.min(balancesAsOfDate.officeBank, currentBalances.officeBank),
+      });
+      if (!balCheck.ok) {
+        return c.json({ error: balCheck.error }, 400);
+      }
+
+      const user = c.get('user')!;
+      const actor = user.username;
+      const now = new Date().toISOString();
+      const accountAffected = `Office ${paymentMethod} → Deposit to CEO`;
+
+      const simulatedTx: LedgerTransaction = {
+        id: Number.MAX_SAFE_INTEGER,
+        txDate: cleanDate,
+        direction: 'EXPENSE',
+        entryType: 'Deposit to CEO',
+        clientId: null,
+        clientName: null,
+        walkinName: null,
+        caseId: null,
+        applicationId: null,
+        description: cleanDesc,
+        otherChargesDescription: null,
+        amount: cleanAmt,
+        paidBy: 'Office Account',
+        clientAccountPortion: 0,
+        companyAccountPortion: cleanAmt,
+        companyAccountType: 'Office Account',
+        paymentMethod,
+        accountAffected,
+        receivableCreated: 0,
+        receivableRecovered: 0,
+        referenceNumber: cleanRef,
+        remarks: cleanRemarks,
+        paymentPurpose: null,
+        additionalCharges: 0,
+        status: 'ACTIVE',
+        correctionDetails: null,
+        parentTxId: null,
+        createdBy: actor,
+        createdAt: now,
+        modifiedBy: null,
+        modifiedAt: null,
+      };
+      const timelineCheck = validateOfficeCashBankRunningBalances([...activeTxs, simulatedTx]);
+      if (!timelineCheck.ok) {
+        return c.json({ error: timelineCheck.error }, 400);
+      }
+
+      const info = await c.env.DB.prepare(
+        `INSERT INTO transactions (
+          tx_date, direction, entry_type, client_id, client_name, walkin_name, case_id, application_id,
+          description, other_charges_description, amount, paid_by, client_account_portion,
+          company_account_portion, company_account_type, payment_method, account_affected,
+          receivable_created, receivable_recovered, reference_number, remarks, payment_purpose,
+          additional_charges, status, created_by, created_at
+        ) VALUES (?, 'EXPENSE', 'Deposit to CEO', NULL, NULL, NULL, NULL, NULL, ?, NULL, ?, 'Office Account', 0, ?, 'Office Account', ?, ?, 0, 0, ?, ?, NULL, 0, 'ACTIVE', ?, ?)`
+      )
+        .bind(
+          cleanDate,
+          cleanDesc,
+          cleanAmt,
+          cleanAmt,
+          paymentMethod,
+          accountAffected,
+          cleanRef,
+          cleanRemarks,
+          actor,
+          now
+        )
+        .run();
+
+      const newId = info.meta?.last_row_id;
+      await syncDailyBalancesSnapshot(c.env.DB);
+      const saved = await c.env.DB.prepare('SELECT * FROM transactions WHERE id = ?')
+        .bind(newId)
+        .first<TxRow>();
+      const mapped = mapTxRow(saved!);
+
+      await writeAuditLog(c.env.DB, {
+        entityType: 'TRANSACTION',
+        entityId: String(newId),
+        action: 'DEPOSIT_TO_CEO_RECORDED',
+        newValues: mapped,
+        performedBy: actor,
+      });
+
+      return c.json({ transaction: mapped }, 201);
+    }
+  );
 
   app.get(
     '/api/transactions',
@@ -1279,7 +1456,6 @@ export function registerLedgerReportAndSettingRoutes(app: Hono<AppEnv>): void {
 
     const caseRows = caseRes.results || [];
     const dailyBalance = computeDailyBalanceSummary(targetDate, txs);
-    const gainHistory = computeDailyGainHistory(txs);
     const balances = await computeGlobalAccountBalances(c.env.DB, undefined, txs, caseRows);
     const todaysTxs = allTxsIncludingDeleted.filter((t) => t.txDate === targetDate);
 
@@ -1315,10 +1491,11 @@ export function registerLedgerReportAndSettingRoutes(app: Hono<AppEnv>): void {
       financialsVisible: includeFinancials,
       kpis: includeFinancials
         ? {
+            todaysTotalIncome: dailyBalance.totalReceipts,
             todaysTotalReceipts: dailyBalance.totalReceipts,
             todaysTotalExpenses: dailyBalance.totalPayments,
-            todaysNetGain: dailyBalance.netGain,
-            totalGainAllDays: gainHistory.totalGainAllDays,
+            previousDayClosing: dailyBalance.previousDayClosing,
+            todaysClosingBalance: dailyBalance.closingBalance,
             totalClientOutstanding: balances.totalClientOutstanding,
             officeCashBalance: balances.officeCash,
             officeBankBalance: balances.officeBank,
@@ -1334,63 +1511,78 @@ export function registerLedgerReportAndSettingRoutes(app: Hono<AppEnv>): void {
     });
   });
 
+  const handleDailyBalanceHistory = async (c: any) => {
+    const user = c.get('user')!;
+    if (!hasFinancialAccess(user.permissions, user.role)) {
+      return c.json(
+        { error: 'Financial permissions are required to view Daily Balance History.' },
+        403
+      );
+    }
+
+    const { days, currentClosingBalance } = await syncDailyBalancesSnapshot(c.env.DB);
+    const balances = await computeGlobalAccountBalances(c.env.DB);
+
+    return c.json({
+      days,
+      currentClosingBalance,
+      currentCashBalance: balances.officeCash,
+      currentBankBalance: balances.officeBank,
+      combinedBalance: roundMoney(balances.officeCash + balances.officeBank),
+    });
+  };
+
+  const handleDailyBalanceDetail = async (c: any) => {
+    const user = c.get('user')!;
+    if (!hasFinancialAccess(user.permissions, user.role)) {
+      return c.json(
+        { error: 'Financial permissions are required to view Daily Balance details.' },
+        403
+      );
+    }
+
+    const targetDate = String(c.req.param('date') || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+      return c.json({ error: 'Valid Date (YYYY-MM-DD) is required.' }, 400);
+    }
+
+    const [active, allTxs] = await Promise.all([
+      getAllActiveTransactions(c.env.DB),
+      getAllTransactions(c.env.DB, true),
+    ]);
+    const dailyBalance = computeDailyBalanceSummary(targetDate, active);
+    const transactions = allTxs.filter((t) => t.txDate === targetDate);
+
+    return c.json({
+      date: targetDate,
+      dailyBalance,
+      transactions,
+    });
+  };
+
+  app.get(
+    '/api/dashboard/daily-history',
+    requireAuth,
+    requirePermission('dashboard', 'View'),
+    handleDailyBalanceHistory
+  );
+  app.get(
+    '/api/dashboard/daily-history/:date',
+    requireAuth,
+    requirePermission('dashboard', 'View'),
+    handleDailyBalanceDetail
+  );
   app.get(
     '/api/dashboard/gain-history',
     requireAuth,
     requirePermission('dashboard', 'View'),
-    async (c) => {
-      const user = c.get('user')!;
-      if (!hasFinancialAccess(user.permissions, user.role)) {
-        return c.json(
-          { error: 'Financial permissions are required to view Daily Gain History.' },
-          403
-        );
-      }
-
-      const { days, totalGainAllDays } = await syncDailyBalancesSnapshot(c.env.DB);
-      const balances = await computeGlobalAccountBalances(c.env.DB);
-
-      return c.json({
-        days,
-        totalGainAllDays,
-        currentCashBalance: balances.officeCash,
-        currentBankBalance: balances.officeBank,
-        combinedBalance: roundMoney(balances.officeCash + balances.officeBank),
-      });
-    }
+    handleDailyBalanceHistory
   );
-
   app.get(
     '/api/dashboard/gain-history/:date',
     requireAuth,
     requirePermission('dashboard', 'View'),
-    async (c) => {
-      const user = c.get('user')!;
-      if (!hasFinancialAccess(user.permissions, user.role)) {
-        return c.json(
-          { error: 'Financial permissions are required to view Daily Gain details.' },
-          403
-        );
-      }
-
-      const targetDate = String(c.req.param('date') || '').trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
-        return c.json({ error: 'Valid Date (YYYY-MM-DD) is required.' }, 400);
-      }
-
-      const [active, allTxs] = await Promise.all([
-        getAllActiveTransactions(c.env.DB),
-        getAllTransactions(c.env.DB, true),
-      ]);
-      const dailyBalance = computeDailyBalanceSummary(targetDate, active);
-      const transactions = allTxs.filter((t) => t.txDate === targetDate);
-
-      return c.json({
-        date: targetDate,
-        dailyBalance,
-        transactions,
-      });
-    }
+    handleDailyBalanceDetail
   );
 
   app.get(
@@ -1439,6 +1631,7 @@ export function registerLedgerReportAndSettingRoutes(app: Hono<AppEnv>): void {
             t.paidBy === 'CEO Account' ||
             t.companyAccountType === 'CEO Account'
         ),
+        depositToCeoLedger: txsDesc.filter((t) => t.entryType === 'Deposit to CEO'),
         managerLedger: txsDesc.filter(
           (t) =>
             t.entryType === 'Manager Funds Received' ||
@@ -1466,36 +1659,51 @@ export function registerLedgerReportAndSettingRoutes(app: Hono<AppEnv>): void {
     const activeForDate = allActive.filter((t) => t.txDate === targetDate);
     const dailyBalance = computeDailyBalanceSummary(targetDate, allActive);
 
-    const clientFundsReceived = activeForDate.filter(
-      (t) => t.direction === 'INCOME' && t.entryType === 'Client Payment'
+    const incomeItems = activeForDate.filter(
+      (t) => t.direction === 'INCOME' && !isNonCompanyFundingIncome(t.entryType)
     );
-    const companyIncome = activeForDate.filter(
+    const clientFundsReceived = incomeItems.filter((t) => t.entryType === 'Client Payment');
+    const companyIncome = incomeItems.filter((t) => t.entryType !== 'Client Payment');
+
+    const expenseItems = activeForDate.filter(
+      (t) => t.direction === 'EXPENSE' && getOfficeExpensePortion(t) > 0
+    );
+    const depositToCeoItems = expenseItems.filter((t) => t.entryType === 'Deposit to CEO');
+
+    const categoryTotalsMap = new Map<string, { category: string; count: number; total: number }>();
+    for (const cat of EXPENSE_CATEGORY_ORDER) {
+      categoryTotalsMap.set(cat, { category: cat, count: 0, total: 0 });
+    }
+    for (const tx of expenseItems) {
+      const amt = getOfficeExpensePortion(tx);
+      const existing = categoryTotalsMap.get(tx.entryType);
+      if (existing) {
+        existing.count += 1;
+        existing.total = roundMoney(existing.total + amt);
+      } else {
+        categoryTotalsMap.set(tx.entryType, { category: tx.entryType, count: 1, total: amt });
+      }
+    }
+    const expenseCategoryTotals = Array.from(categoryTotalsMap.values());
+
+    const officeExpenses = expenseItems.filter(
       (t) =>
-        t.direction === 'INCOME' &&
-        (t.entryType === 'Walking Client Income' ||
-          t.entryType === 'Filer Fee Received' ||
-          t.entryType === 'Other Company Income')
+        t.entryType === 'Office Expense' ||
+        t.entryType === 'Other Expense' ||
+        t.entryType === 'Filer Fee'
     );
-    const officeExpenses = activeForDate.filter(
-      (t) =>
-        t.direction === 'EXPENSE' &&
-        (t.entryType === 'Office Expense' ||
-          t.entryType === 'Other Expense' ||
-          t.entryType === 'Filer Fee')
+    const taxesAndFeesPaid = expenseItems.filter((t) =>
+      [
+        'Gain Tax',
+        'Advance Tax',
+        'Stamp Duty',
+        'Registration Fee',
+        'Application Fee',
+        'Verification Fee',
+        'Other Charges',
+      ].includes(t.entryType)
     );
-    const taxesAndFeesPaid = activeForDate.filter(
-      (t) =>
-        t.direction === 'EXPENSE' &&
-        [
-          'Gain Tax',
-          'Advance Tax',
-          'Stamp Duty',
-          'Registration Fee',
-          'Application Fee',
-          'Verification Fee',
-          'Other Charges',
-        ].includes(t.entryType)
-    );
+
     const ceoActivity = activeForDate.filter(
       (t) =>
         t.entryType === 'CEO Funds Received' ||
@@ -1512,11 +1720,23 @@ export function registerLedgerReportAndSettingRoutes(app: Hono<AppEnv>): void {
     );
     const internalTransfers = activeForDate.filter((t) => t.direction === 'TRANSFER');
 
+    const todayIncomeTotal = roundMoney(incomeItems.reduce((s, t) => s + t.amount, 0));
+    const todayExpensesTotal = roundMoney(
+      expenseItems.reduce((s, t) => s + getOfficeExpensePortion(t), 0)
+    );
+    const depositToCeoTotal = roundMoney(
+      depositToCeoItems.reduce((s, t) => s + getOfficeExpensePortion(t), 0)
+    );
+
     return c.json({
       date: targetDate,
       companyInfo,
       dailyBalance,
       dailyFinancialReceipt: {
+        incomeItems,
+        expenseItems,
+        expenseCategoryTotals,
+        depositToCeoItems,
         clientFundsReceived,
         companyIncome,
         officeExpenses,
@@ -1525,17 +1745,105 @@ export function registerLedgerReportAndSettingRoutes(app: Hono<AppEnv>): void {
         managerActivity,
         internalTransfers,
         totals: {
+          previousClosing: dailyBalance.previousDayClosing,
+          todayIncomeTotal,
+          todayExpensesTotal,
+          todayClosing: dailyBalance.closingBalance,
+          depositToCeoTotal,
           clientFundsReceivedTotal: roundMoney(
             clientFundsReceived.reduce((s, t) => s + t.amount, 0)
           ),
           companyIncomeTotal: roundMoney(companyIncome.reduce((s, t) => s + t.amount, 0)),
-          officeExpensesTotal: roundMoney(officeExpenses.reduce((s, t) => s + t.amount, 0)),
-          taxesAndFeesPaidTotal: roundMoney(taxesAndFeesPaid.reduce((s, t) => s + t.amount, 0)),
+          officeExpensesTotal: roundMoney(
+            officeExpenses.reduce((s, t) => s + getOfficeExpensePortion(t), 0)
+          ),
+          taxesAndFeesPaidTotal: roundMoney(
+            taxesAndFeesPaid.reduce((s, t) => s + getOfficeExpensePortion(t), 0)
+          ),
         },
       },
       dailyReportTransactions: allIncludingCorrectedAndDeleted.filter((t) => t.txDate === targetDate),
     });
   });
+
+  app.get(
+    '/api/reports/client-outstanding',
+    requireAuth,
+    requirePermission('reports', 'View'),
+    async (c) => {
+      const targetDate = String(c.req.query('date') || todayISO()).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+        return c.json({ error: 'Valid Date (YYYY-MM-DD) is required.' }, 400);
+      }
+
+      const [allActive, caseRes, clientRes, companyInfo] = await Promise.all([
+        getAllActiveTransactions(c.env.DB),
+        c.env.DB.prepare(
+          `SELECT c.*, cl.client_name, cl.contact_number
+           FROM cases c
+           JOIN clients cl ON c.client_id = cl.client_id
+           ORDER BY cl.client_name ASC, c.created_at ASC`
+        ).all<CaseRow & { contact_number?: string }>(),
+        c.env.DB.prepare('SELECT client_id, client_name, contact_number FROM clients').all<ClientRow>(),
+        getCompanyInfo(c.env.DB),
+      ]);
+
+      const clientDirectory: Record<string, { clientName: string; contactNumber: string }> = {};
+      for (const cl of clientRes.results || []) {
+        clientDirectory[cl.client_id] = {
+          clientName: cl.client_name,
+          contactNumber: cl.contact_number,
+        };
+      }
+
+      const mappedInput = (caseRes.results || []).map((row) => ({
+        caseId: row.case_id,
+        applicationId: row.application_id,
+        clientId: row.client_id,
+        clientName: row.client_name || '',
+        contactNumber: row.contact_number || '',
+        mouza: row.mouza,
+        caseStatus: row.case_status === 'COMPLETED' ? ('COMPLETED' as const) : ('OPEN' as const),
+        createdAt: row.created_at,
+        completedAt: row.completed_at || '',
+        sellerGainTax: row.seller_gain_tax,
+        purchaserAdvanceTax: row.purchaser_advance_tax,
+        stampDuty: row.stamp_duty,
+        registrationFee: row.registration_fee,
+        applicationFee: row.application_fee,
+        verificationFee: row.verification_fee,
+        otherCharges: row.other_charges,
+        originalGrandTotal: row.original_grand_total,
+        budgetedOptionalFees:
+          row.budgeted_optional_fees != null
+            ? roundMoney(row.budgeted_optional_fees)
+            : roundMoney(
+                Math.max(
+                  0,
+                  row.original_grand_total -
+                    row.seller_gain_tax -
+                    row.purchaser_advance_tax -
+                    row.stamp_duty
+                )
+              ),
+      }));
+
+      const report = computeClientOutstandingReceipt({
+        asOfDate: targetDate,
+        utcToday: todayISO(),
+        cases: mappedInput,
+        transactions: allActive,
+        clientDirectory,
+      });
+
+      return c.json({
+        date: targetDate,
+        companyInfo,
+        clients: report.clients,
+        overallTotals: report.overallTotals,
+      });
+    }
+  );
 
   // ---------------- SETTINGS, AUDIT LOG & BACKUP/RESTORE ----------------
 

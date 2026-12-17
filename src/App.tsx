@@ -21,7 +21,7 @@ import { api, getAuthToken, setAuthToken, setSessionExpiredHandler } from './lib
 import type { ModuleKey, UserProfile } from './shared/types.ts';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import { DashboardView } from './components/DashboardView.tsx';
-import { DailyGainHistoryView } from './components/DailyGainHistoryView.tsx';
+import { DailyBalanceHistoryView } from './components/DailyBalanceHistoryView.tsx';
 import { ClientsView } from './components/ClientsView.tsx';
 import { CasesView } from './components/CasesView.tsx';
 import { AccountsView } from './components/AccountsView.tsx';
@@ -33,7 +33,7 @@ import { SettingsView } from './components/SettingsView.tsx';
 
 type NavId =
   | 'dashboard'
-  | 'gainHistory'
+  | 'dailyHistory'
   | 'clients'
   | 'cases'
   | 'accounts'
@@ -292,7 +292,7 @@ export default function App() {
 
   useEffect(() => {
     if (user && navItems.length > 0) {
-      const effectiveNav = activeNav === 'gainHistory' ? 'dashboard' : activeNav;
+      const effectiveNav = activeNav === 'dailyHistory' ? 'dashboard' : activeNav;
       const currentAllowed = navItems.some((item) => item.id === effectiveNav);
       if (!currentAllowed) {
         setActiveNav(navItems[0].id);
@@ -345,8 +345,8 @@ export default function App() {
   }
 
   const activeNavLabel =
-    activeNav === 'gainHistory'
-      ? 'Dashboard / Daily Gain History'
+    activeNav === 'dailyHistory'
+      ? 'Dashboard / Daily Balance History'
       : navItems.find((i) => i.id === activeNav)?.label || 'Workspace';
 
   return (
@@ -366,7 +366,7 @@ export default function App() {
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive =
-              activeNav === item.id || (activeNav === 'gainHistory' && item.id === 'dashboard');
+              activeNav === item.id || (activeNav === 'dailyHistory' && item.id === 'dashboard');
             return (
               <button
                 key={item.id}
@@ -437,7 +437,7 @@ export default function App() {
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive =
-                  activeNav === item.id || (activeNav === 'gainHistory' && item.id === 'dashboard');
+                  activeNav === item.id || (activeNav === 'dailyHistory' && item.id === 'dashboard');
                 return (
                   <button
                     key={item.id}
@@ -536,12 +536,12 @@ export default function App() {
                 <DashboardView
                   onOpenClient={openClient}
                   onOpenCase={openCase}
-                  onOpenGainHistory={() => setActiveNav('gainHistory')}
+                  onOpenDailyHistory={() => setActiveNav('dailyHistory')}
                 />
               )}
 
-              {activeNav === 'gainHistory' && canAccess('dashboard', 'View') && (
-                <DailyGainHistoryView
+              {activeNav === 'dailyHistory' && canAccess('dashboard', 'View') && (
+                <DailyBalanceHistoryView
                   onBackToDashboard={() => setActiveNav('dashboard')}
                   onOpenCase={openCase}
                 />

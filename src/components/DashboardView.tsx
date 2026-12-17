@@ -7,7 +7,7 @@ import type { AuditLogEntry, DailyBalanceSummary, LedgerTransaction } from '../s
 interface DashboardViewProps {
   onOpenClient: (clientId: string) => void;
   onOpenCase: (caseId: string) => void;
-  onOpenGainHistory: () => void;
+  onOpenDailyHistory: () => void;
 }
 
 function todayISO(): string {
@@ -20,7 +20,7 @@ function todayISO(): string {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenClient,
   onOpenCase,
-  onOpenGainHistory,
+  onOpenDailyHistory,
 }) => {
   const [selectedDate, setSelectedDate] = useState(todayISO());
   const [loading, setLoading] = useState(true);
@@ -30,10 +30,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [data, setData] = useState<{
     financialsVisible: boolean;
     kpis: {
+      todaysTotalIncome: number;
       todaysTotalReceipts: number;
       todaysTotalExpenses: number;
-      todaysNetGain: number;
-      totalGainAllDays: number;
+      previousDayClosing: number;
+      todaysClosingBalance: number;
       totalClientOutstanding: number;
       officeCashBalance: number;
       officeBankBalance: number;
@@ -132,64 +133,66 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       ) : (
         <>
-          {/* 9 Dashboard KPI Tiles (Including Today's Net Gain & Clickable Total Gain (All Days)) */}
+          {/* 9 Dashboard KPI Tiles (No Gain Metrics — Uses Income, Expenses, Previous Closing, and Daily Closing) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="text-xs font-medium text-slate-500">Today&apos;s Total Receipts</div>
-              <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-emerald-700">
-                PKR {formatCurrency(data.kpis?.todaysTotalReceipts ?? 0)}
+              <div className="text-xs font-medium text-slate-500">Today&apos;s Income</div>
+              <div
+                data-testid="todays-income"
+                className="mt-2 text-2xl font-semibold font-mono tabular-nums text-emerald-700"
+              >
+                PKR {formatCurrency(data.kpis?.todaysTotalIncome ?? 0)}
               </div>
               <div className="mt-1 text-[11px] text-slate-500">
-                All Cash &amp; Bank receipts on {selectedDate}
+                Client &amp; company income on {selectedDate} (excludes CEO funding)
               </div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="text-xs font-medium text-slate-500">Today&apos;s Total Expenses</div>
-              <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900">
+              <div className="text-xs font-medium text-slate-500">Today&apos;s Expenses</div>
+              <div
+                data-testid="todays-expenses"
+                className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900"
+              >
                 PKR {formatCurrency(data.kpis?.todaysTotalExpenses ?? 0)}
               </div>
               <div className="mt-1 text-[11px] text-slate-500">
-                All Cash &amp; Bank expenses on {selectedDate}
+                All company-paid expenses &amp; Deposit to CEO on {selectedDate}
               </div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="text-xs font-medium text-slate-500">Today&apos;s Net Gain</div>
+              <div className="text-xs font-medium text-slate-500">Previous Day Closing</div>
               <div
-                data-testid="todays-net-gain"
-                className={`mt-2 text-2xl font-bold font-mono tabular-nums ${
-                  (data.kpis?.todaysNetGain ?? 0) >= 0 ? 'text-emerald-700' : 'text-red-700'
-                }`}
+                data-testid="previous-day-closing"
+                className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900"
               >
-                {(data.kpis?.todaysNetGain ?? 0) >= 0 ? '+' : ''}
-                PKR {formatCurrency(data.kpis?.todaysNetGain ?? 0)}
+                PKR {formatCurrency(data.kpis?.previousDayClosing ?? 0)}
               </div>
               <div className="mt-1 text-[11px] text-slate-500">
-                Today&apos;s Total Receipts − Today&apos;s Total Expenses
+                Carried forward as opening balance for {selectedDate}
               </div>
             </div>
 
             <button
               type="button"
-              onClick={onOpenGainHistory}
+              onClick={onOpenDailyHistory}
               className="text-left bg-white border border-slate-200 rounded-xl p-4 hover:border-blue-400 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-500">Total Gain (All Days)</span>
+                <span className="text-xs font-medium text-slate-500">
+                  Today&apos;s Closing Balance
+                </span>
                 <ChevronRight className="w-4 h-4 text-blue-600" />
               </div>
               <div
-                data-testid="total-gain-all-days"
-                className={`mt-2 text-2xl font-bold font-mono tabular-nums ${
-                  (data.kpis?.totalGainAllDays ?? 0) >= 0 ? 'text-blue-700' : 'text-red-700'
-                }`}
+                data-testid="todays-closing-balance"
+                className="mt-2 text-2xl font-bold font-mono tabular-nums text-blue-700"
               >
-                {(data.kpis?.totalGainAllDays ?? 0) >= 0 ? '+' : ''}
-                PKR {formatCurrency(data.kpis?.totalGainAllDays ?? 0)}
+                PKR {formatCurrency(data.kpis?.todaysClosingBalance ?? 0)}
               </div>
               <div className="mt-1 text-xs text-blue-700 font-medium">
-                Sum of all daily Net Gains · View Daily Gain History
+                Previous Closing + Income − Expenses · View Daily Balance History
               </div>
             </button>
 
@@ -256,15 +259,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     Daily Balance Summary ({selectedDate})
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Closing Balance = Opening Balance + Total Receipts − Total Expenses (Transfers excluded from Net Gain)
+                    Closing Balance = Previous Closing + Today&apos;s Income − Today&apos;s Expenses
+                    (CEO funding &amp; internal transfers excluded from Income and Daily Closing)
                   </p>
                 </div>
-                <div className="text-xs text-violet-700 font-mono tabular-nums font-medium">
-                  Combined Cash + Bank Closing: PKR {formatCurrency(data.dailyBalance.closingBalance)}
+                <div className="text-xs text-blue-700 font-mono tabular-nums font-medium">
+                  Daily Closing: PKR {formatCurrency(data.dailyBalance.closingBalance)}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                 <div>
                   <div className="text-xs text-slate-500">Previous Day Closing</div>
                   <div className="mt-1 text-base font-semibold font-mono tabular-nums text-slate-900">
@@ -278,26 +282,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-slate-500">Total Receipts (+)</div>
+                  <div className="text-xs text-slate-500">Today&apos;s Income (+)</div>
                   <div className="mt-1 text-base font-semibold font-mono tabular-nums text-emerald-700">
                     PKR {formatCurrency(data.dailyBalance.totalReceipts)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-slate-500">Total Expenses (−)</div>
+                  <div className="text-xs text-slate-500">Today&apos;s Expenses (−)</div>
                   <div className="mt-1 text-base font-semibold font-mono tabular-nums text-red-700">
                     PKR {formatCurrency(data.dailyBalance.totalPayments)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-slate-500">Today&apos;s Net Gain</div>
-                  <div
-                    className={`mt-1 text-base font-bold font-mono tabular-nums ${
-                      data.dailyBalance.netGain >= 0 ? 'text-emerald-700' : 'text-red-700'
-                    }`}
-                  >
-                    {data.dailyBalance.netGain >= 0 ? '+' : ''}
-                    PKR {formatCurrency(data.dailyBalance.netGain)}
                   </div>
                 </div>
                 <div>
@@ -334,6 +327,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </span>
                 </div>
               </div>
+
+              {data.dailyBalance.ceoFundingTotal > 0 && (
+                <div className="rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs text-amber-900 font-mono">
+                  CEO Funding on {selectedDate}: PKR {formatCurrency(data.dailyBalance.ceoFundingTotal)}{' '}
+                  (Recorded under CEO Payable &amp; physical Cash/Bank; excluded from Today&apos;s
+                  Income &amp; Daily Closing).
+                </div>
+              )}
             </div>
           )}
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, KeyRound, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
+import { ArrowLeft, Building2, KeyRound, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
 import { ApiError, api, setAuthToken } from '../lib/api.ts';
 import type { UserProfile } from '../shared/types.ts';
 import { PasswordInput } from './PasswordInput.tsx';
@@ -263,53 +263,58 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </form>
           ) : (
             <div>
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg mb-6">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setError(null);
-                    setNotice(null);
-                  }}
-                  className={`flex-1 py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    mode === 'login'
-                      ? 'bg-white text-blue-700 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('register');
-                    setError(null);
-                    setNotice(null);
-                  }}
-                  className={`flex-1 py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    mode === 'register'
-                      ? 'bg-white text-blue-700 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Register User
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('recover');
-                    setError(null);
-                    setNotice(null);
-                  }}
-                  className={`flex-1 py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    mode === 'recover'
-                      ? 'bg-white text-violet-700 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Admin PIN
-                </button>
-              </div>
+              {mode === 'login' && (
+                <div className="mb-5 border-b border-slate-100 pb-3">
+                  <h2 className="text-lg font-semibold text-slate-900">Sign In</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Sign in with your authorized ALD CoreLedger account.
+                  </p>
+                </div>
+              )}
+
+              {mode === 'register' && (
+                <div className="mb-5 border-b border-slate-100 pb-3 flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-semibold text-slate-900">Create Account</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">Staff registration request</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login');
+                      setError(null);
+                      setNotice(null);
+                      setSessionConflict(null);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back to Sign In</span>
+                  </button>
+                </div>
+              )}
+
+              {mode === 'recover' && (
+                <div className="mb-5 border-b border-slate-100 pb-3 flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-semibold text-slate-900">Forgot Password</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">Administrator PIN recovery</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login');
+                      setError(null);
+                      setNotice(null);
+                      setSessionConflict(null);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Back to Sign In</span>
+                  </button>
+                </div>
+              )}
 
               {sessionNotice && (
                 <div role="status" className="mb-4 rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-sm text-amber-900">
@@ -398,6 +403,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   >
                     {loading ? 'Signing In...' : 'Sign In'}
                   </button>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('recover');
+                        setError(null);
+                        setNotice(null);
+                        setSessionConflict(null);
+                      }}
+                      className="font-medium text-violet-700 hover:text-violet-900 hover:underline"
+                    >
+                      Forgot Password
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('register');
+                        setError(null);
+                        setNotice(null);
+                        setSessionConflict(null);
+                      }}
+                      className="font-medium text-blue-700 hover:text-blue-900 hover:underline"
+                    >
+                      Sign Up
+                    </button>
+                  </div>
                 </form>
               )}
 

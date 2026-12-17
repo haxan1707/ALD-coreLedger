@@ -19,6 +19,11 @@ import {
   writeAuditLog,
 } from '../auth.ts';
 import {
+  decryptClientSecret,
+  encryptClientSecret,
+  resolveClientEncryptionSecret,
+} from '../crypto.ts';
+import {
   generateNextCaseId,
   getCasePropertyHistory,
   mapCaseRow,
@@ -81,18 +86,28 @@ export function registerClientAndCaseRoutes(app: Hono<AppEnv>): void {
 
   app.post('/api/clients', requireAuth, requirePermission('addClient', 'Add'), async (c) => {
     const body = await c.req.json<Record<string, any>>().catch((): Record<string, any> => ({}));
-    const { clientId, clientName, contactNumber, address, remarks } = body || {};
+    const { clientId, clientName, contactNumber, address, remarks, externalPassword, password } =
+      body || {};
     const cleanId = formatCNICDisplay(String(clientId || '').trim());
     const cleanName = String(clientName || '').trim();
     const cleanContact = formatMobileDisplay(String(contactNumber || '').trim());
     const cleanAddress = String(address || '').trim();
     const cleanRemarks = String(remarks || '').trim();
+    const rawPassword =
+      typeof externalPassword === 'string'
+        ? externalPassword
+        : typeof password === 'string'
+          ? password
+          : '';
 
     if (!isValidCNIC(cleanId)) {
       return c.json(
         { error: 'Client ID must be a valid 13-digit Pakistani CNIC (XXXXX-XXXXXXX-X).' },
         400
       );
+    }
+    if (!rawPassword.trim()) {
+      return c.json({ error: 'Password is required when creating a Client Profile.' }, 400);
     }
     if (!isValidPakistaniMobile(cleanContact)) {
       return c.json(
@@ -111,19 +126,38 @@ export function registerClientAndCaseRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: `A Client Profile with CNIC ${cleanId} already exists.` }, 409);
     }
 
+    const masterSecret = await resolveClientEncryptionSecret(c.env.DB, c.env.CLIENT_SECRET_KEY);
+    const encPassword = await encryptClientSecret(rawPassword, masterSecret);
+
     const now = new Date().toISOString();
     const actor = c.get('user')!.username;
 
     await c.env.DB.batch([
       c.env.DB.prepare(
-        `INSERT INTO clients (client_id, client_name, contact_number, address, remarks, created_by, created_at, updated_by, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(cleanId, cleanName, cleanContact, cleanAddress, cleanRemarks, actor, now, actor, now),
+        `INSERT INTO clients (client_id, client_name, contact_number, address, remarks, external_password_enc, created_by, created_at, updated_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        cleanId,
+        cleanName,
+        cleanContact,
+        cleanAddress,
+        cleanRemarks,
+        encPassword,
+        actor,
+        now,
+        actor,
+        now
+      ),
       prepareAuditLogStmt(c.env.DB, {
         entityType: 'CLIENT',
         entityId: cleanId,
         action: 'CLIENT_CREATED',
-        newValues: { clientId: cleanId, clientName: cleanName, contactNumber: cleanContact },
+        newValues: {
+          clientId: cleanId,
+          clientName: cleanName,
+          contactNumber: cleanContact,
+          passwordConfigured: true,
+        },
         performedBy: actor,
       }),
     ]);
@@ -131,7 +165,7 @@ export function registerClientAndCaseRoutes(app: Hono<AppEnv>): void {
     const created = await c.env.DB.prepare('SELECT * FROM clients WHERE client_id = ?')
       .bind(cleanId)
       .first<ClientRow>();
-    return c.json({ client: mapClientRow(created!) }, 201);
+    return c.json({ client: mapClientRow(created!, rawPassword) }, 201);
   });
 
   app.get('/api/clients/:clientId', requireAuth, async (c) => {
@@ -158,6 +192,26 @@ export function registerClientAndCaseRoutes(app: Hono<AppEnv>): void {
       hasModulePermission(user, 'accounts', 'Add');
     const includeFinancials = hasFinancialAccess(user.permissions, user.role);
 
+    const canViewExternalPassword =
+      user.role === 'ADMIN' ||
+      hasModulePermission(user, 'clientProfiles', 'View') ||
+      hasModulePermission(user, 'addClient', 'Add');
+    let decryptedExternalPassword: string | undefined;
+    if (canViewExternalPassword) {
+      if (clientRow.external_password_enc) {
+        const masterSecret = await resolveClientEncryptionSecret(
+          c.env.DB,
+          c.env.CLIENT_SECRET_KEY
+        );
+        decryptedExternalPassword = await decryptClientSecret(
+          clientRow.external_password_enc,
+          masterSecret
+        );
+      } else {
+        decryptedExternalPassword = '';
+      }
+    }
+
     let cases: Awaited<ReturnType<typeof mapCaseRows>> = [];
     if (canViewCases) {
       const { results } = await c.env.DB.prepare(
@@ -173,7 +227,7 @@ export function registerClientAndCaseRoutes(app: Hono<AppEnv>): void {
     }
 
     return c.json({
-      client: mapClientRow(clientRow),
+      client: mapClientRow(clientRow, decryptedExternalPassword),
       cases,
       financialsVisible: includeFinancials,
     });
@@ -232,6 +286,44 @@ export function registerClientAndCaseRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: 'Client Name, Mobile Number, and Address are required.' }, 400);
     }
 
+    const hasIncomingPasswordField =
+      body?.externalPassword !== undefined || body?.password !== undefined;
+    const incomingPasswordRaw =
+      body?.externalPassword !== undefined
+        ? String(body.externalPassword)
+        : body?.password !== undefined
+          ? String(body.password)
+          : undefined;
+
+    let nextEncryptedPassword = existing.external_password_enc ?? null;
+    let passwordUpdated = false;
+    let plainPasswordForResponse: string | undefined;
+
+    const masterSecret = await resolveClientEncryptionSecret(c.env.DB, c.env.CLIENT_SECRET_KEY);
+    if (hasIncomingPasswordField && incomingPasswordRaw !== undefined) {
+      if (incomingPasswordRaw.trim()) {
+        const previousPlain = existing.external_password_enc
+          ? await decryptClientSecret(existing.external_password_enc, masterSecret)
+          : '';
+        if (incomingPasswordRaw !== previousPlain) {
+          nextEncryptedPassword = await encryptClientSecret(incomingPasswordRaw, masterSecret);
+          passwordUpdated = true;
+        }
+        plainPasswordForResponse = incomingPasswordRaw;
+      } else if (existing.external_password_enc) {
+        return c.json({ error: 'Client Password cannot be blank.' }, 400);
+      } else {
+        plainPasswordForResponse = '';
+      }
+    } else if (existing.external_password_enc) {
+      plainPasswordForResponse = await decryptClientSecret(
+        existing.external_password_enc,
+        masterSecret
+      );
+    } else {
+      plainPasswordForResponse = '';
+    }
+
     const idChanged = nextClientId !== existing.client_id;
     if (idChanged) {
       const duplicate = await c.env.DB.prepare('SELECT client_id FROM clients WHERE client_id = ?')
@@ -249,14 +341,15 @@ export function registerClientAndCaseRoutes(app: Hono<AppEnv>): void {
     if (idChanged) {
       stmts.push(
         c.env.DB.prepare(
-          `INSERT INTO clients (client_id, client_name, contact_number, address, remarks, created_by, created_at, updated_by, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO clients (client_id, client_name, contact_number, address, remarks, external_password_enc, created_by, created_at, updated_by, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           nextClientId,
           nextName,
           nextContact,
           nextAddress,
           nextRemarks,
+          nextEncryptedPassword,
           existing.created_by,
           existing.created_at,
           actor,
@@ -276,9 +369,18 @@ export function registerClientAndCaseRoutes(app: Hono<AppEnv>): void {
       stmts.push(
         c.env.DB.prepare(
           `UPDATE clients
-           SET client_name = ?, contact_number = ?, address = ?, remarks = ?, updated_by = ?, updated_at = ?
+           SET client_name = ?, contact_number = ?, address = ?, remarks = ?, external_password_enc = ?, updated_by = ?, updated_at = ?
            WHERE client_id = ?`
-        ).bind(nextName, nextContact, nextAddress, nextRemarks, actor, now, existing.client_id)
+        ).bind(
+          nextName,
+          nextContact,
+          nextAddress,
+          nextRemarks,
+          nextEncryptedPassword,
+          actor,
+          now,
+          existing.client_id
+        )
       );
     }
 
@@ -293,6 +395,7 @@ export function registerClientAndCaseRoutes(app: Hono<AppEnv>): void {
           contactNumber: existing.contact_number,
           address: existing.address,
           remarks: existing.remarks || '',
+          passwordConfigured: Boolean(existing.external_password_enc),
         },
         newValues: {
           clientId: nextClientId,
@@ -300,6 +403,8 @@ export function registerClientAndCaseRoutes(app: Hono<AppEnv>): void {
           contactNumber: nextContact,
           address: nextAddress,
           remarks: nextRemarks,
+          passwordConfigured: Boolean(nextEncryptedPassword),
+          passwordUpdated,
         },
         performedBy: actor,
       })
@@ -310,7 +415,7 @@ export function registerClientAndCaseRoutes(app: Hono<AppEnv>): void {
     const updatedRow = await c.env.DB.prepare('SELECT * FROM clients WHERE client_id = ?')
       .bind(nextClientId)
       .first<ClientRow>();
-    return c.json({ client: mapClientRow(updatedRow!) });
+    return c.json({ client: mapClientRow(updatedRow!, plainPasswordForResponse) });
   });
 
   // ---------------- CASE MANAGEMENT ROUTES ----------------

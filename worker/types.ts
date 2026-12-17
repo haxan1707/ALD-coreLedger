@@ -3,6 +3,7 @@ import type { CaseStatus, PropertyChangeStatus, UserProfile } from '../src/share
 export interface Env {
   DB: D1Database;
   ASSETS?: Fetcher;
+  CLIENT_SECRET_KEY?: string;
 }
 
 export interface AppVariables {
@@ -34,6 +35,7 @@ export interface ClientRow {
   contact_number: string;
   address: string;
   remarks: string;
+  external_password_enc?: string | null;
   created_by: string;
   created_at: string;
   updated_by: string;

@@ -20,7 +20,9 @@ export const FinancialAccountsView: React.FC<FinancialAccountsViewProps> = ({
   canAddTransfer,
   onOpenCase,
 }) => {
-  const [activeTab, setActiveTab] = useState<'cases' | 'cash' | 'bank' | 'cashbank' | 'ceo' | 'manager'>('cases');
+  const [activeTab, setActiveTab] = useState<
+    'cases' | 'cash' | 'bank' | 'cashbank' | 'ceo' | 'depositToCeo' | 'manager'
+  >('cases');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<{
@@ -42,6 +44,7 @@ export const FinancialAccountsView: React.FC<FinancialAccountsViewProps> = ({
     }>;
     financialYearClosingDate: string;
     ceoLedger: LedgerTransaction[];
+    depositToCeoLedger: LedgerTransaction[];
     managerLedger: LedgerTransaction[];
     officeCashBankLedger: LedgerTransaction[];
   } | null>(null);
@@ -182,6 +185,7 @@ export const FinancialAccountsView: React.FC<FinancialAccountsViewProps> = ({
           { id: 'bank', label: 'Office Bank Ledger' },
           { id: 'cashbank', label: 'Combined Cash & Bank' },
           { id: 'ceo', label: 'CEO Payable Ledger' },
+          { id: 'depositToCeo', label: 'Deposit to CEO Ledger' },
           { id: 'manager', label: 'Manager Payable Ledger' },
         ].map((tab) => (
           <button
@@ -292,7 +296,9 @@ export const FinancialAccountsView: React.FC<FinancialAccountsViewProps> = ({
                     ? data.officeCashBankLedger
                     : activeTab === 'ceo'
                       ? data.ceoLedger
-                      : data.managerLedger
+                      : activeTab === 'depositToCeo'
+                        ? data.depositToCeoLedger
+                        : data.managerLedger
             }
           />
         )}

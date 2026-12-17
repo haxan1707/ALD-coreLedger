@@ -5,10 +5,11 @@ import type {
   CasePropertyHistoryEntry,
   CaseRecord,
   CaseStatus,
+  ClientOutstandingReport,
   ClientProfile,
   CompanyInfo,
+  DailyBalanceHistoryRow,
   DailyBalanceSummary,
-  DailyGainHistoryRow,
   LedgerTransaction,
   PaymentPurpose,
   PermissionsMap,
@@ -170,6 +171,7 @@ export const api = {
     contactNumber: string;
     address: string;
     remarks?: string;
+    externalPassword: string;
   }) =>
     request<{ client: ClientProfile }>('/api/clients', {
       method: 'POST',
@@ -187,6 +189,7 @@ export const api = {
       contactNumber: string;
       address: string;
       remarks?: string;
+      externalPassword?: string;
       expectedUpdatedAt?: string;
     }
   ) =>
@@ -392,6 +395,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  listDepositsToCeo: () =>
+    request<{ transactions: LedgerTransaction[] }>('/api/transactions/deposit-to-ceo'),
+  recordDepositToCeo: (payload: {
+    txDate: string;
+    paymentMethod: 'Cash' | 'Bank';
+    amount: number;
+    description: string;
+    referenceNumber?: string;
+    remarks?: string;
+  }) =>
+    request<{ transaction: LedgerTransaction }>('/api/transactions/deposit-to-ceo', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   listTransactions: (params?: { q?: string; date?: string; includeDeleted?: boolean }) => {
     const sp = new URLSearchParams();
     if (params?.q) sp.set('q', params.q);
@@ -431,10 +448,11 @@ export const api = {
       date: string;
       financialsVisible: boolean;
       kpis: {
+        todaysTotalIncome: number;
         todaysTotalReceipts: number;
         todaysTotalExpenses: number;
-        todaysNetGain: number;
-        totalGainAllDays: number;
+        previousDayClosing: number;
+        todaysClosingBalance: number;
         totalClientOutstanding: number;
         officeCashBalance: number;
         officeBankBalance: number;
@@ -459,20 +477,21 @@ export const api = {
       recentActivities: AuditLogEntry[];
     }>(`/api/dashboard${date ? `?date=${encodeURIComponent(date)}` : ''}`),
 
-  getDailyGainHistory: () =>
+  getDailyBalanceHistory: () =>
     request<{
-      days: DailyGainHistoryRow[];
-      totalGainAllDays: number;
+      days: DailyBalanceHistoryRow[];
+      currentClosingBalance: number;
       currentCashBalance: number;
       currentBankBalance: number;
-    }>('/api/dashboard/gain-history'),
+      combinedBalance: number;
+    }>('/api/dashboard/daily-history'),
 
-  getDailyGainDetail: (date: string) =>
+  getDailyBalanceDetail: (date: string) =>
     request<{
       date: string;
       dailyBalance: DailyBalanceSummary;
       transactions: LedgerTransaction[];
-    }>(`/api/dashboard/gain-history/${encodeURIComponent(date)}`),
+    }>(`/api/dashboard/daily-history/${encodeURIComponent(date)}`),
 
   getFinancialAccounts: () =>
     request<{
@@ -494,6 +513,7 @@ export const api = {
       }>;
       financialYearClosingDate: string;
       ceoLedger: LedgerTransaction[];
+      depositToCeoLedger: LedgerTransaction[];
       managerLedger: LedgerTransaction[];
       officeCashBankLedger: LedgerTransaction[];
     }>('/api/financial-accounts'),
@@ -504,6 +524,10 @@ export const api = {
       companyInfo: CompanyInfo;
       dailyBalance: DailyBalanceSummary;
       dailyFinancialReceipt: {
+        incomeItems: LedgerTransaction[];
+        expenseItems: LedgerTransaction[];
+        expenseCategoryTotals: Array<{ category: string; count: number; total: number }>;
+        depositToCeoItems: LedgerTransaction[];
         clientFundsReceived: LedgerTransaction[];
         companyIncome: LedgerTransaction[];
         officeExpenses: LedgerTransaction[];
@@ -512,6 +536,11 @@ export const api = {
         managerActivity: LedgerTransaction[];
         internalTransfers: LedgerTransaction[];
         totals: {
+          previousClosing: number;
+          todayIncomeTotal: number;
+          todayExpensesTotal: number;
+          todayClosing: number;
+          depositToCeoTotal: number;
           clientFundsReceivedTotal: number;
           companyIncomeTotal: number;
           officeExpensesTotal: number;
@@ -520,6 +549,11 @@ export const api = {
       };
       dailyReportTransactions: LedgerTransaction[];
     }>(`/api/reports/daily?date=${encodeURIComponent(date)}`),
+
+  getClientOutstandingReport: (date: string) =>
+    request<ClientOutstandingReport & { companyInfo: CompanyInfo }>(
+      `/api/reports/client-outstanding?date=${encodeURIComponent(date)}`
+    ),
 
   // Settings & Backup
   getSettings: (params?: { q?: string; entityType?: string }) => {

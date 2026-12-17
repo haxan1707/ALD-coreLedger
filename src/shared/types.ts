@@ -51,6 +51,8 @@ export interface ClientProfile {
   contactNumber: string;
   address: string;
   remarks: string;
+  hasExternalPassword?: boolean;
+  externalPassword?: string;
   createdBy: string;
   createdAt: string;
   updatedBy: string;
@@ -200,6 +202,7 @@ export type ExpenseType =
   | 'Office Expense'
   | 'CEO Repayment'
   | 'Manager Repayment'
+  | 'Deposit to CEO'
   | 'Other Expense';
 
 export type TransactionDirection = 'INCOME' | 'EXPENSE' | 'TRANSFER';
@@ -248,8 +251,10 @@ export interface DailyBalanceSummary {
   openingBalance: number;
   totalReceipts: number;
   totalPayments: number;
-  netGain: number;
   closingBalance: number;
+  ceoFundingCash: number;
+  ceoFundingBank: number;
+  ceoFundingTotal: number;
   cashOpening: number;
   cashReceipts: number;
   cashPayments: number;
@@ -264,18 +269,66 @@ export interface DailyBalanceSummary {
   bankClosing: number;
 }
 
-export interface DailyGainHistoryRow {
+export interface DailyBalanceHistoryRow {
   date: string;
   openingBalance: number;
   closingBalance: number;
   totalReceipts: number;
   totalExpenses: number;
-  dailyNetGain: number;
+  ceoFundingTotal: number;
   cashOpening: number;
   cashClosing: number;
   bankOpening: number;
   bankClosing: number;
   transactionCount: number;
+}
+
+export interface ClientOutstandingCaseRow {
+  caseId: string;
+  applicationId: string;
+  clientId: string;
+  clientName: string;
+  mouza: string;
+  caseStatus: CaseStatus;
+  createdAt: string;
+  completedAt: string;
+  caseTotalAmount: number;
+  clientTotalPaid: number;
+  clientRemainingBalance: number;
+  totalTaxesFees: number;
+  taxesFeesPaid: number;
+  taxesFeesRemaining: number;
+}
+
+export interface ClientOutstandingClientGroup {
+  clientId: string;
+  clientName: string;
+  contactNumber: string;
+  cases: ClientOutstandingCaseRow[];
+  combinedTotals: {
+    caseCount: number;
+    caseTotalAmount: number;
+    clientTotalPaid: number;
+    clientRemainingBalance: number;
+    totalTaxesFees: number;
+    taxesFeesPaid: number;
+    taxesFeesRemaining: number;
+  };
+}
+
+export interface ClientOutstandingReport {
+  date: string;
+  clients: ClientOutstandingClientGroup[];
+  overallTotals: {
+    clientCount: number;
+    caseCount: number;
+    caseTotalAmount: number;
+    clientTotalPaid: number;
+    clientRemainingBalance: number;
+    totalTaxesFees: number;
+    taxesFeesPaid: number;
+    taxesFeesRemaining: number;
+  };
 }
 
 export interface AccountBalances {

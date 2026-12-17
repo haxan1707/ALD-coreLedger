@@ -261,6 +261,11 @@ async function applyBackupPayload(
         }>()
     : null;
 
+  const existingMasterKey = await db
+    .prepare('SELECT value, updated_by, updated_at FROM settings WHERE key = ?')
+    .bind('client_secret_master_key')
+    .first<{ value: string; updated_by: string; updated_at: string }>();
+
   const stmts: D1PreparedStatement[] = [
     db.prepare('DELETE FROM sessions'),
     db.prepare('DELETE FROM case_property_history'),
@@ -299,8 +304,8 @@ async function applyBackupPayload(
     stmts.push(
       db
         .prepare(
-          `INSERT INTO clients (client_id, client_name, contact_number, address, remarks, created_by, created_at, updated_by, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO clients (client_id, client_name, contact_number, address, remarks, external_password_enc, created_by, created_at, updated_by, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           cl.client_id,
@@ -308,6 +313,7 @@ async function applyBackupPayload(
           cl.contact_number,
           cl.address,
           cl.remarks ?? '',
+          cl.external_password_enc ?? null,
           cl.created_by,
           cl.created_at,
           cl.updated_by,
@@ -479,6 +485,23 @@ async function applyBackupPayload(
           `INSERT INTO settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)`
         )
         .bind(s.key, s.value, s.updated_by, s.updated_at)
+    );
+  }
+  const hasMasterKeyInBackup = payload.tables.settings.some(
+    (s) => String(s.key) === 'client_secret_master_key'
+  );
+  if (!hasMasterKeyInBackup && existingMasterKey?.value) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)`
+        )
+        .bind(
+          'client_secret_master_key',
+          existingMasterKey.value,
+          existingMasterKey.updated_by,
+          existingMasterKey.updated_at
+        )
     );
   }
 

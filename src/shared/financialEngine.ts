@@ -3,8 +3,11 @@ import type {
   CaseRecord,
   CaseValuationInput,
   CaseValuationResult,
+  ClientOutstandingCaseRow,
+  ClientOutstandingClientGroup,
+  ClientOutstandingReport,
+  DailyBalanceHistoryRow,
   DailyBalanceSummary,
-  DailyGainHistoryRow,
   ExpenseType,
   FilerStatus,
   LedgerTransaction,
@@ -692,6 +695,41 @@ export function computeCaseFinancials(
   };
 }
 
+export const EXPENSE_CATEGORY_ORDER: ExpenseType[] = [
+  'Gain Tax',
+  'Advance Tax',
+  'Stamp Duty',
+  'Registration Fee',
+  'Verification Fee',
+  'Application Fee',
+  'Other Charges',
+  'Filer Fee',
+  'Office Expense',
+  'Other Expense',
+  'CEO Repayment',
+  'Manager Repayment',
+  'Deposit to CEO',
+];
+
+export function isNonCompanyFundingIncome(entryType: string): boolean {
+  return entryType === 'CEO Funds Received' || entryType === 'Manager Funds Received';
+}
+
+export function getOfficeExpensePortion(tx: LedgerTransaction): number {
+  if (tx.direction !== 'EXPENSE') return 0;
+  const amt = roundMoney(tx.amount);
+  if (tx.paidBy === 'Office Account' || !tx.paidBy) {
+    return amt;
+  }
+  if (tx.paidBy === 'CEO Account' || tx.paidBy === 'Manager Account') {
+    return 0;
+  }
+  const clientPortion = roundMoney(tx.clientAccountPortion || 0);
+  const officeDirectPortion =
+    tx.companyAccountType === 'Office Account' ? roundMoney(tx.companyAccountPortion || 0) : 0;
+  return roundMoney(clientPortion + officeDirectPortion);
+}
+
 export function computeDailyBalanceSummary(
   targetDate: string,
   allTransactions: LedgerTransaction[]
@@ -705,6 +743,7 @@ export function computeDailyBalanceSummary(
 
   let cashRunning = 0;
   let bankRunning = 0;
+  let receiptClosingRunning = 0;
 
   let cashReceiptsToday = 0;
   let bankReceiptsToday = 0;
@@ -714,15 +753,20 @@ export function computeDailyBalanceSummary(
   let cashTransfersOutToday = 0;
   let bankTransfersInToday = 0;
   let bankTransfersOutToday = 0;
+  let companyIncomeToday = 0;
+  let ceoFundingCashToday = 0;
+  let ceoFundingBankToday = 0;
 
   let cashOpening = 0;
   let bankOpening = 0;
+  let receiptOpening = 0;
   let openingCaptured = false;
 
   for (const tx of active) {
     if (!openingCaptured && tx.txDate === targetDate) {
       cashOpening = roundMoney(cashRunning);
       bankOpening = roundMoney(bankRunning);
+      receiptOpening = roundMoney(receiptClosingRunning);
       openingCaptured = true;
     }
 
@@ -737,21 +781,23 @@ export function computeDailyBalanceSummary(
         bankRunning = roundMoney(bankRunning + amt);
         if (isToday) bankReceiptsToday = roundMoney(bankReceiptsToday + amt);
       }
-    } else if (tx.direction === 'EXPENSE') {
-      let officePortion = 0;
-      if (tx.paidBy === 'Office Account' || !tx.paidBy) {
-        officePortion = amt;
-      } else if (tx.paidBy === 'CEO Account' || tx.paidBy === 'Manager Account') {
-        officePortion = 0;
+
+      if (isNonCompanyFundingIncome(tx.entryType)) {
+        if (isToday && tx.entryType === 'CEO Funds Received') {
+          if (tx.paymentMethod === 'Cash') ceoFundingCashToday = roundMoney(ceoFundingCashToday + amt);
+          else if (tx.paymentMethod === 'Bank') ceoFundingBankToday = roundMoney(ceoFundingBankToday + amt);
+        }
       } else {
-        // Legacy rows where Client Account / split portions existed: both clientPortion & Office Account portion came from Office Cash/Bank
-        const clientPortion = roundMoney(tx.clientAccountPortion || 0);
-        const officeDirectPortion =
-          tx.companyAccountType === 'Office Account' ? roundMoney(tx.companyAccountPortion || 0) : 0;
-        officePortion = roundMoney(clientPortion + officeDirectPortion);
+        receiptClosingRunning = roundMoney(receiptClosingRunning + amt);
+        if (isToday) {
+          companyIncomeToday = roundMoney(companyIncomeToday + amt);
+        }
       }
+    } else if (tx.direction === 'EXPENSE') {
+      const officePortion = getOfficeExpensePortion(tx);
 
       if (officePortion > 0) {
+        receiptClosingRunning = roundMoney(receiptClosingRunning - officePortion);
         if (tx.paymentMethod === 'Cash') {
           cashRunning = roundMoney(cashRunning - officePortion);
           if (isToday) cashPaymentsToday = roundMoney(cashPaymentsToday + officePortion);
@@ -782,6 +828,7 @@ export function computeDailyBalanceSummary(
   if (!openingCaptured) {
     cashOpening = roundMoney(cashRunning);
     bankOpening = roundMoney(bankRunning);
+    receiptOpening = roundMoney(receiptClosingRunning);
   }
 
   const cashClosing = roundMoney(
@@ -791,11 +838,11 @@ export function computeDailyBalanceSummary(
     bankOpening + bankReceiptsToday + bankTransfersInToday - bankPaymentsToday - bankTransfersOutToday
   );
 
-  const openingBalance = roundMoney(cashOpening + bankOpening);
-  const totalReceipts = roundMoney(cashReceiptsToday + bankReceiptsToday);
+  const openingBalance = roundMoney(receiptOpening);
+  const totalReceipts = roundMoney(companyIncomeToday);
   const totalPayments = roundMoney(cashPaymentsToday + bankPaymentsToday);
-  const netGain = roundMoney(totalReceipts - totalPayments);
   const closingBalance = roundMoney(openingBalance + totalReceipts - totalPayments);
+  const ceoFundingTotal = roundMoney(ceoFundingCashToday + ceoFundingBankToday);
 
   return {
     date: targetDate,
@@ -803,8 +850,10 @@ export function computeDailyBalanceSummary(
     openingBalance,
     totalReceipts,
     totalPayments,
-    netGain,
     closingBalance,
+    ceoFundingCash: ceoFundingCashToday,
+    ceoFundingBank: ceoFundingBankToday,
+    ceoFundingTotal,
     cashOpening,
     cashReceipts: cashReceiptsToday,
     cashPayments: cashPaymentsToday,
@@ -820,9 +869,9 @@ export function computeDailyBalanceSummary(
   };
 }
 
-export function computeDailyGainHistory(allTransactions: LedgerTransaction[]): {
-  days: DailyGainHistoryRow[];
-  totalGainAllDays: number;
+export function computeDailyBalanceHistory(allTransactions: LedgerTransaction[]): {
+  days: DailyBalanceHistoryRow[];
+  currentClosingBalance: number;
 } {
   const active = allTransactions
     .filter((t) => t.status !== 'DELETED')
@@ -832,23 +881,23 @@ export function computeDailyGainHistory(allTransactions: LedgerTransaction[]): {
     });
 
   if (active.length === 0) {
-    return { days: [], totalGainAllDays: 0 };
+    return { days: [], currentClosingBalance: 0 };
   }
 
-  const days: DailyGainHistoryRow[] = [];
+  const days: DailyBalanceHistoryRow[] = [];
   let cashRunning = 0;
   let bankRunning = 0;
-  let totalGainAllDays = 0;
+  let receiptClosingRunning = 0;
 
   let i = 0;
   while (i < active.length) {
     const date = active[i].txDate;
     const cashOpening = roundMoney(cashRunning);
     const bankOpening = roundMoney(bankRunning);
-    const openingBalance = roundMoney(cashOpening + bankOpening);
+    const openingBalance = roundMoney(receiptClosingRunning);
 
-    let cashReceipts = 0;
-    let bankReceipts = 0;
+    let companyIncome = 0;
+    let ceoFundingTotal = 0;
     let cashPayments = 0;
     let bankPayments = 0;
     let txCount = 0;
@@ -861,25 +910,23 @@ export function computeDailyGainHistory(allTransactions: LedgerTransaction[]): {
       if (tx.direction === 'INCOME') {
         if (tx.paymentMethod === 'Cash') {
           cashRunning = roundMoney(cashRunning + amt);
-          cashReceipts = roundMoney(cashReceipts + amt);
         } else if (tx.paymentMethod === 'Bank') {
           bankRunning = roundMoney(bankRunning + amt);
-          bankReceipts = roundMoney(bankReceipts + amt);
-        }
-      } else if (tx.direction === 'EXPENSE') {
-        let officePortion = 0;
-        if (tx.paidBy === 'Office Account' || !tx.paidBy) {
-          officePortion = amt;
-        } else if (tx.paidBy === 'CEO Account' || tx.paidBy === 'Manager Account') {
-          officePortion = 0;
-        } else {
-          const clientPortion = roundMoney(tx.clientAccountPortion || 0);
-          const officeDirectPortion =
-            tx.companyAccountType === 'Office Account' ? roundMoney(tx.companyAccountPortion || 0) : 0;
-          officePortion = roundMoney(clientPortion + officeDirectPortion);
         }
 
+        if (isNonCompanyFundingIncome(tx.entryType)) {
+          if (tx.entryType === 'CEO Funds Received') {
+            ceoFundingTotal = roundMoney(ceoFundingTotal + amt);
+          }
+        } else {
+          receiptClosingRunning = roundMoney(receiptClosingRunning + amt);
+          companyIncome = roundMoney(companyIncome + amt);
+        }
+      } else if (tx.direction === 'EXPENSE') {
+        const officePortion = getOfficeExpensePortion(tx);
+
         if (officePortion > 0) {
+          receiptClosingRunning = roundMoney(receiptClosingRunning - officePortion);
           if (tx.paymentMethod === 'Cash') {
             cashRunning = roundMoney(cashRunning - officePortion);
             cashPayments = roundMoney(cashPayments + officePortion);
@@ -903,12 +950,9 @@ export function computeDailyGainHistory(allTransactions: LedgerTransaction[]): {
 
     const cashClosing = roundMoney(cashRunning);
     const bankClosing = roundMoney(bankRunning);
-    const totalReceipts = roundMoney(cashReceipts + bankReceipts);
+    const totalReceipts = roundMoney(companyIncome);
     const totalExpenses = roundMoney(cashPayments + bankPayments);
-    const dailyNetGain = roundMoney(totalReceipts - totalExpenses);
     const closingBalance = roundMoney(openingBalance + totalReceipts - totalExpenses);
-
-    totalGainAllDays = roundMoney(totalGainAllDays + dailyNetGain);
 
     days.push({
       date,
@@ -916,7 +960,7 @@ export function computeDailyGainHistory(allTransactions: LedgerTransaction[]): {
       closingBalance,
       totalReceipts,
       totalExpenses,
-      dailyNetGain,
+      ceoFundingTotal,
       cashOpening,
       cashClosing,
       bankOpening,
@@ -925,7 +969,234 @@ export function computeDailyGainHistory(allTransactions: LedgerTransaction[]): {
     });
   }
 
-  return { days, totalGainAllDays };
+  return { days, currentClosingBalance: roundMoney(receiptClosingRunning) };
+}
+
+function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function computeClientOutstandingReceipt(params: {
+  asOfDate: string;
+  utcToday?: string;
+  cases: Array<
+    Pick<
+      CaseRecord,
+      | 'caseId'
+      | 'applicationId'
+      | 'clientId'
+      | 'clientName'
+      | 'mouza'
+      | 'caseStatus'
+      | 'createdAt'
+      | 'completedAt'
+      | 'sellerGainTax'
+      | 'purchaserAdvanceTax'
+      | 'stampDuty'
+      | 'registrationFee'
+      | 'applicationFee'
+      | 'verificationFee'
+      | 'otherCharges'
+      | 'originalGrandTotal'
+      | 'budgetedOptionalFees'
+    > & { contactNumber?: string }
+  >;
+  transactions: LedgerTransaction[];
+  clientDirectory?: Record<string, { clientName: string; contactNumber: string }>;
+}): ClientOutstandingReport {
+  const { asOfDate, cases, transactions, clientDirectory } = params;
+  const utcToday = params.utcToday || new Date().toISOString().slice(0, 10);
+  const utcYesterday = shiftIsoDate(utcToday, -1);
+
+  const txUpToDate = transactions.filter((t) => t.status !== 'DELETED' && t.txDate <= asOfDate);
+  const txByCase = new Map<string, LedgerTransaction[]>();
+  for (const tx of txUpToDate) {
+    if (!tx.caseId) continue;
+    const arr = txByCase.get(tx.caseId);
+    if (arr) arr.push(tx);
+    else txByCase.set(tx.caseId, [tx]);
+  }
+
+  const groupMap = new Map<string, ClientOutstandingClientGroup>();
+
+  for (const c of cases) {
+    if (c.caseStatus !== 'COMPLETED') continue;
+
+    const caseTxs = txByCase.get(c.caseId) || [];
+    const completedDate = String(c.completedAt || '').slice(0, 10);
+    const createdDate = String(c.createdAt || '').slice(0, 10);
+    const effectiveDate = completedDate || createdDate;
+
+    // Allow 1-day UTC vs client-local timezone skew when viewing today's date,
+    // while strictly honoring historical cutoffs.
+    const isHistoricalCutoff = asOfDate < utcYesterday;
+    if (isHistoricalCutoff && effectiveDate && effectiveDate > asOfDate && caseTxs.length === 0) {
+      continue;
+    }
+
+    const fin = computeCaseFinancials(
+      {
+        sellerGainTax: Number(c.sellerGainTax || 0),
+        purchaserAdvanceTax: Number(c.purchaserAdvanceTax || 0),
+        stampDuty: Number(c.stampDuty || 0),
+        registrationFee: Number(c.registrationFee || 0),
+        applicationFee: Number(c.applicationFee || 0),
+        verificationFee: Number(c.verificationFee || 0),
+        otherCharges: Number(c.otherCharges || 0),
+        originalGrandTotal: Number(c.originalGrandTotal || 0),
+        budgetedOptionalFees: c.budgetedOptionalFees,
+      },
+      caseTxs
+    );
+
+    const caseTotalAmount = roundMoney(fin.latestGrandTotal + fin.additionalClientExpenses);
+    const clientTotalPaid = roundMoney(fin.clientPaid);
+    const clientRemainingBalance = roundMoney(Math.max(0, fin.clientBalance));
+
+    const categoryPairs: Array<[number, number]> = [
+      [Number(c.sellerGainTax || 0), fin.gainTaxPaid],
+      [Number(c.purchaserAdvanceTax || 0), fin.advanceTaxPaid],
+      [Number(c.stampDuty || 0), fin.stampDutyPaid],
+      [Number(c.registrationFee || 0), fin.registrationFeePaid],
+      [Number(c.applicationFee || 0), fin.applicationFeePaid],
+      [Number(c.verificationFee || 0), fin.verificationFeePaid],
+      [Number(c.otherCharges || 0), fin.otherChargesPaid],
+    ];
+
+    let totalTaxesFees = 0;
+    let taxesFeesPaid = 0;
+    let taxesFeesRemaining = 0;
+
+    for (const [recorded, paid] of categoryPairs) {
+      const catTotal = roundMoney(Math.max(recorded, paid));
+      const catPaid = roundMoney(paid);
+      const catRem = roundMoney(Math.max(0, catTotal - catPaid));
+      totalTaxesFees = roundMoney(totalTaxesFees + catTotal);
+      taxesFeesPaid = roundMoney(taxesFeesPaid + catPaid);
+      taxesFeesRemaining = roundMoney(taxesFeesRemaining + catRem);
+    }
+
+    if (clientRemainingBalance <= 0.001 && taxesFeesRemaining <= 0.001) {
+      continue;
+    }
+
+    const dirInfo = clientDirectory?.[c.clientId];
+    const resolvedName = dirInfo?.clientName || c.clientName;
+    const resolvedPhone = dirInfo?.contactNumber || c.contactNumber || '';
+
+    const caseRow: ClientOutstandingCaseRow = {
+      caseId: c.caseId,
+      applicationId: c.applicationId,
+      clientId: c.clientId,
+      clientName: resolvedName,
+      mouza: c.mouza,
+      caseStatus: c.caseStatus,
+      createdAt: c.createdAt,
+      completedAt: c.completedAt,
+      caseTotalAmount,
+      clientTotalPaid,
+      clientRemainingBalance,
+      totalTaxesFees,
+      taxesFeesPaid,
+      taxesFeesRemaining,
+    };
+
+    const existing = groupMap.get(c.clientId);
+    if (existing) {
+      existing.cases.push(caseRow);
+      existing.combinedTotals.caseCount += 1;
+      existing.combinedTotals.caseTotalAmount = roundMoney(
+        existing.combinedTotals.caseTotalAmount + caseTotalAmount
+      );
+      existing.combinedTotals.clientTotalPaid = roundMoney(
+        existing.combinedTotals.clientTotalPaid + clientTotalPaid
+      );
+      existing.combinedTotals.clientRemainingBalance = roundMoney(
+        existing.combinedTotals.clientRemainingBalance + clientRemainingBalance
+      );
+      existing.combinedTotals.totalTaxesFees = roundMoney(
+        existing.combinedTotals.totalTaxesFees + totalTaxesFees
+      );
+      existing.combinedTotals.taxesFeesPaid = roundMoney(
+        existing.combinedTotals.taxesFeesPaid + taxesFeesPaid
+      );
+      existing.combinedTotals.taxesFeesRemaining = roundMoney(
+        existing.combinedTotals.taxesFeesRemaining + taxesFeesRemaining
+      );
+    } else {
+      groupMap.set(c.clientId, {
+        clientId: c.clientId,
+        clientName: resolvedName,
+        contactNumber: resolvedPhone,
+        cases: [caseRow],
+        combinedTotals: {
+          caseCount: 1,
+          caseTotalAmount,
+          clientTotalPaid,
+          clientRemainingBalance,
+          totalTaxesFees,
+          taxesFeesPaid,
+          taxesFeesRemaining,
+        },
+      });
+    }
+  }
+
+  const clients = Array.from(groupMap.values()).sort((a, b) =>
+    a.clientName.localeCompare(b.clientName)
+  );
+
+  for (const grp of clients) {
+    grp.cases.sort((a, b) => {
+      if (a.createdAt !== b.createdAt) return a.createdAt.localeCompare(b.createdAt);
+      return a.caseId.localeCompare(b.caseId);
+    });
+  }
+
+  const overallTotals = {
+    clientCount: clients.length,
+    caseCount: 0,
+    caseTotalAmount: 0,
+    clientTotalPaid: 0,
+    clientRemainingBalance: 0,
+    totalTaxesFees: 0,
+    taxesFeesPaid: 0,
+    taxesFeesRemaining: 0,
+  };
+
+  for (const grp of clients) {
+    overallTotals.caseCount += grp.combinedTotals.caseCount;
+    overallTotals.caseTotalAmount = roundMoney(
+      overallTotals.caseTotalAmount + grp.combinedTotals.caseTotalAmount
+    );
+    overallTotals.clientTotalPaid = roundMoney(
+      overallTotals.clientTotalPaid + grp.combinedTotals.clientTotalPaid
+    );
+    overallTotals.clientRemainingBalance = roundMoney(
+      overallTotals.clientRemainingBalance + grp.combinedTotals.clientRemainingBalance
+    );
+    overallTotals.totalTaxesFees = roundMoney(
+      overallTotals.totalTaxesFees + grp.combinedTotals.totalTaxesFees
+    );
+    overallTotals.taxesFeesPaid = roundMoney(
+      overallTotals.taxesFeesPaid + grp.combinedTotals.taxesFeesPaid
+    );
+    overallTotals.taxesFeesRemaining = roundMoney(
+      overallTotals.taxesFeesRemaining + grp.combinedTotals.taxesFeesRemaining
+    );
+  }
+
+  return {
+    date: asOfDate,
+    clients,
+    overallTotals,
+  };
 }
 
 export function computeDailyCompanyProfit(

@@ -15,6 +15,7 @@ import type {
   ExpenseType,
   FundingSource,
   IncomeEntryType,
+  LedgerTransaction,
   PaymentPurpose,
 } from '../shared/types.ts';
 import { SearchableSelect, type SearchableSelectOption } from './SearchableSelect.tsx';
@@ -28,7 +29,7 @@ interface AccountsViewProps {
 }
 
 interface AccountsDraft {
-  activeForm: 'income' | 'expense';
+  activeForm: 'income' | 'expense' | 'depositToCeo';
   incDate: string;
   incType: IncomeEntryType;
   incClientId: string;
@@ -113,12 +114,15 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   onTransactionRecorded,
 }) => {
   const savedDraft = loadDraft<AccountsDraft>(username, 'accountsEntry');
-  const [activeForm, setActiveForm] = useState<'income' | 'expense'>(
-    savedDraft?.activeForm || 'income'
+  const [activeForm, setActiveForm] = useState<'income' | 'expense' | 'depositToCeo'>(
+    savedDraft?.activeForm === 'expense' || savedDraft?.activeForm === 'depositToCeo'
+      ? savedDraft.activeForm
+      : 'income'
   );
   const [clients, setClients] = useState<Array<ClientProfile & { caseCount: number }>>([]);
   const [allCases, setAllCases] = useState<CaseRecord[]>([]);
   const [balances, setBalances] = useState<AccountBalances | null>(null);
+  const [depositHistory, setDepositHistory] = useState<LedgerTransaction[]>([]);
   const [liveExpCase, setLiveExpCase] = useState<CaseRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -166,6 +170,14 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   const [authorizedAdjustment, setAuthorizedAdjustment] = useState(false);
   const [adjustmentReason, setAdjustmentReason] = useState('');
   const lastAutoFillKeyRef = useRef<string>('');
+
+  // Deposit to CEO (Bank or Cash) form state
+  const [ceoDepDate, setCeoDepDate] = useState(todayISO());
+  const [ceoDepMethod, setCeoDepMethod] = useState<'Bank' | 'Cash'>('Bank');
+  const [ceoDepAmount, setCeoDepAmount] = useState('');
+  const [ceoDepDesc, setCeoDepDesc] = useState('Deposit to CEO');
+  const [ceoDepRef, setCeoDepRef] = useState('');
+  const [ceoDepRemarks, setCeoDepRemarks] = useState('');
 
   // Cash <-> Bank transfer modal directly inside Daily Accounts
   const [showTransferModal, setShowTransferModal] = useState(false);
@@ -258,14 +270,16 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
 
   const reloadData = async () => {
     try {
-      const [clRes, csRes, balRes] = await Promise.all([
+      const [clRes, csRes, balRes, depRes] = await Promise.all([
         api.listClients(),
         api.listCases(),
         api.getAccountBalances(),
+        api.listDepositsToCeo().catch(() => ({ transactions: [] as LedgerTransaction[] })),
       ]);
       setClients(clRes.clients);
       setAllCases(csRes.cases);
       setBalances(balRes.balances);
+      setDepositHistory(depRes.transactions);
     } catch {
       // handled gracefully
     }
@@ -518,6 +532,19 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
     });
   }, [balances, expPaidBy, expMethod, totalExpensePayment]);
 
+  const ceoDepBalanceValidation = useMemo(() => {
+    if (!balances) return null;
+    const amt = Number(ceoDepAmount) || 0;
+    if (amt <= 0) return null;
+    return validateOfficeAccountBalance({
+      paidBy: 'Office Account',
+      paymentMethod: ceoDepMethod,
+      amount: amt,
+      availableCash: balances.officeCash,
+      availableBank: balances.officeBank,
+    });
+  }, [balances, ceoDepMethod, ceoDepAmount]);
+
   const handleSubmitIncome = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -648,6 +675,51 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
     }
   };
 
+  const handleSubmitDepositToCeo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccess(null);
+    const amt = Number(ceoDepAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setError('Deposit to CEO amount must be greater than zero.');
+      return;
+    }
+    if (!ceoDepDesc.trim()) {
+      setError('Description is required for Deposit to CEO.');
+      return;
+    }
+    if (ceoDepBalanceValidation && !ceoDepBalanceValidation.ok) {
+      setError(ceoDepBalanceValidation.error);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await api.recordDepositToCeo({
+        txDate: ceoDepDate,
+        paymentMethod: ceoDepMethod,
+        amount: amt,
+        description: ceoDepDesc.trim(),
+        referenceNumber: ceoDepRef.trim() || undefined,
+        remarks: ceoDepRemarks.trim() || undefined,
+      });
+      setSuccess(
+        `Deposit to CEO #${res.transaction.id} recorded (${ceoDepMethod}: PKR ${formatCurrency(
+          res.transaction.amount
+        )}). Deducted from Office ${ceoDepMethod} and included in Today's Expenses; CEO Payable unchanged.`
+      );
+      setCeoDepAmount('');
+      setCeoDepDesc('Deposit to CEO');
+      setCeoDepRef('');
+      setCeoDepRemarks('');
+      await reloadData();
+      onTransactionRecorded?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to record Deposit to CEO.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     setTransferError(null);
@@ -712,7 +784,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             </button>
           )}
 
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
             <button
               type="button"
               onClick={() => {
@@ -742,6 +814,21 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               }`}
             >
               Expense &amp; Payment Form
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveForm('depositToCeo');
+                setError(null);
+                setSuccess(null);
+              }}
+              className={`px-4 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                activeForm === 'depositToCeo'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Deposit to CEO (Bank or Cash)
             </button>
           </div>
         </div>
@@ -859,6 +946,15 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               </select>
             </div>
           </div>
+
+          {incType === 'CEO Funds Received' && (
+            <div role="status" className="rounded-lg bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-950">
+              <strong>CEO Payable Notice:</strong> CEO Funds Received increases Office{' '}
+              {incMethod} Balance and <strong>CEO Payable Balance</strong>. It is{' '}
+              <strong>excluded</strong> from Today&apos;s Income and Daily Closing in the Daily
+              Financial Receipt.
+            </div>
+          )}
 
           {incType === 'Client Payment' && (
             <div className="space-y-4 border-t border-slate-100 pt-4">
@@ -1092,7 +1188,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             </button>
           </div>
         </form>
-      ) : (
+      ) : activeForm === 'expense' ? (
         <form
           onSubmit={handleSubmitExpense}
           className="bg-white border border-slate-200 rounded-xl p-6 space-y-5"
@@ -1732,6 +1828,211 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             </button>
           </div>
         </form>
+      ) : (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleSubmitDepositToCeo}
+            className="bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+          >
+            <div className="border-b border-slate-100 pb-3">
+              <h3 className="text-base font-semibold text-slate-900">
+                Deposit to CEO (Bank or Cash)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Transfer available company Cash or Bank funds directly to the CEO. Deducted from
+                Office Cash or Office Bank and recorded under Expenses &amp; Daily Financial Receipt.
+                Strictly separate from CEO Payable (does not reduce CEO Payable Balance).
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="ceo-dep-date" className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Date
+                </label>
+                <input
+                  id="ceo-dep-date"
+                  type="date"
+                  required
+                  value={ceoDepDate}
+                  onChange={(e) => setCeoDepDate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="ceo-dep-method" className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Payment Source (Bank or Cash)
+                </label>
+                <select
+                  id="ceo-dep-method"
+                  value={ceoDepMethod}
+                  onChange={(e) => setCeoDepMethod(e.target.value as 'Bank' | 'Cash')}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="Bank">Bank (Office Bank)</option>
+                  <option value="Cash">Cash (Office Cash)</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="ceo-dep-amount" className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Amount (PKR)
+                </label>
+                <input
+                  id="ceo-dep-amount"
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  required
+                  value={ceoDepAmount}
+                  onChange={(e) => setCeoDepAmount(e.target.value)}
+                  placeholder="0"
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono tabular-nums focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="ceo-dep-desc" className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Description
+                </label>
+                <input
+                  id="ceo-dep-desc"
+                  type="text"
+                  required
+                  value={ceoDepDesc}
+                  onChange={(e) => setCeoDepDesc(e.target.value)}
+                  placeholder="Deposit to CEO"
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="ceo-dep-ref" className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Reference Number (Optional)
+                </label>
+                <input
+                  id="ceo-dep-ref"
+                  type="text"
+                  value={ceoDepRef}
+                  onChange={(e) => setCeoDepRef(e.target.value)}
+                  placeholder="Bank transfer / slip / voucher ref"
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-mono focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="ceo-dep-remarks" className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Remarks (Optional)
+                </label>
+                <input
+                  id="ceo-dep-remarks"
+                  type="text"
+                  value={ceoDepRemarks}
+                  onChange={(e) => setCeoDepRemarks(e.target.value)}
+                  placeholder="Optional notes"
+                  className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {ceoDepBalanceValidation && !ceoDepBalanceValidation.ok && (
+              <div
+                role="alert"
+                className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+              >
+                <span>{ceoDepBalanceValidation.error}</span>
+                {canTransfer && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTransferType(ceoDepMethod === 'Cash' ? 'Bank to Cash' : 'Cash to Bank');
+                      setTransferError(null);
+                      setShowTransferModal(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50 whitespace-nowrap self-start sm:self-auto"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    <span>Transfer {ceoDepMethod === 'Cash' ? 'Bank to Cash' : 'Cash to Bank'}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="submit"
+                disabled={
+                  submitting || (ceoDepBalanceValidation !== null && !ceoDepBalanceValidation.ok)
+                }
+                className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {submitting ? 'Recording...' : 'Record Deposit to CEO'}
+              </button>
+            </div>
+          </form>
+
+          {/* Deposit to CEO History Table */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  Deposit to CEO Transaction History
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Separate from CEO Payable · Included in Today&apos;s Expenses &amp; Daily Closing
+                </p>
+              </div>
+              <span className="text-xs font-mono text-slate-500">
+                {depositHistory.length} entries · Total PKR{' '}
+                {formatCurrency(depositHistory.reduce((s, t) => s + t.amount, 0))}
+              </span>
+            </div>
+            {depositHistory.length === 0 ? (
+              <div className="p-6 text-center text-sm text-slate-500">
+                No Deposit to CEO transactions recorded yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-4 font-medium">ID / Date</th>
+                      <th className="py-2.5 px-4 font-medium">Source</th>
+                      <th className="py-2.5 px-4 font-medium">Description</th>
+                      <th className="py-2.5 px-4 font-medium">Reference</th>
+                      <th className="py-2.5 px-4 font-medium text-right">Amount (PKR)</th>
+                      <th className="py-2.5 px-4 font-medium">Recorded By</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {depositHistory.map((tx) => (
+                      <tr key={tx.id} className="hover:bg-slate-50/75">
+                        <td className="py-2.5 px-4 font-mono text-xs text-slate-700">
+                          #{tx.id} · {tx.txDate}
+                        </td>
+                        <td className="py-2.5 px-4 font-medium text-slate-900">{tx.paymentMethod}</td>
+                        <td className="py-2.5 px-4 text-slate-700">
+                          <div>{tx.description}</div>
+                          {tx.remarks && <div className="text-xs text-slate-500">{tx.remarks}</div>}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-xs text-slate-600">
+                          {tx.referenceNumber || '—'}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
+                          {formatCurrency(tx.amount)}
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-slate-500">{tx.createdBy}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Internal Cash <-> Bank Transfer Modal */}

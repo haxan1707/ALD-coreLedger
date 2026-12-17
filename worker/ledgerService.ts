@@ -1,7 +1,7 @@
 import {
   computeCaseFinancials,
+  computeDailyBalanceHistory,
   computeDailyBalanceSummary,
-  computeDailyGainHistory,
   formatCNICDisplay,
   formatMobileDisplay,
   roundMoney,
@@ -11,7 +11,7 @@ import type {
   CasePropertyHistoryEntry,
   CaseRecord,
   ClientProfile,
-  DailyGainHistoryRow,
+  DailyBalanceHistoryRow,
   LedgerTransaction,
 } from '../src/shared/types.ts';
 import type { CasePropertyHistoryRow, CaseRow, ClientRow, TxRow } from './types.ts';
@@ -454,10 +454,10 @@ export async function recomputeAndValidateCaseLedger(db: D1Database, caseId: str
 export async function syncDailyBalancesSnapshot(
   db: D1Database
 ): Promise<{
-  days: DailyGainHistoryRow[];
-  totalGainAllDays: number;
+  days: DailyBalanceHistoryRow[];
+  currentClosingBalance: number;
 }> {
-  const result = computeDailyGainHistory(await getAllActiveTransactions(db));
+  const result = computeDailyBalanceHistory(await getAllActiveTransactions(db));
   const now = new Date().toISOString();
 
   const stmts: D1PreparedStatement[] = [db.prepare('DELETE FROM daily_balances')];
@@ -476,7 +476,7 @@ export async function syncDailyBalancesSnapshot(
           d.closingBalance,
           d.totalReceipts,
           d.totalExpenses,
-          d.dailyNetGain,
+          0,
           d.cashOpening,
           d.cashClosing,
           d.bankOpening,
@@ -510,13 +510,20 @@ export async function generateNextCaseId(db: D1Database): Promise<string> {
   return `${prefix}${String(nextNum).padStart(4, '0')}`;
 }
 
-export function mapClientRow(row: ClientRow): ClientProfile {
+export function mapClientRow(
+  row: ClientRow,
+  decryptedExternalPassword?: string
+): ClientProfile {
   return {
     clientId: row.client_id,
     clientName: row.client_name,
     contactNumber: row.contact_number,
     address: row.address,
     remarks: row.remarks || '',
+    hasExternalPassword: Boolean(row.external_password_enc),
+    ...(decryptedExternalPassword !== undefined
+      ? { externalPassword: decryptedExternalPassword }
+      : {}),
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedBy: row.updated_by,
