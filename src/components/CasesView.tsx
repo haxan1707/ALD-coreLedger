@@ -1702,9 +1702,9 @@ export const CasesView: React.FC<CasesViewProps> = ({
               </div>
             </form>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4 text-sm">
-              <div className="bg-slate-50/75 border border-slate-200/80 rounded-lg p-3.5 space-y-1.5">
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-4 text-sm">
+              <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 space-y-1.5 md:col-span-2 order-3">
+                <div className="text-xs font-semibold uppercase tracking-wider text-orange-800">
                   Reference
                 </div>
                 <div className="font-medium text-slate-900">
@@ -1715,8 +1715,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 </div>
               </div>
 
-              <div className="bg-slate-50/75 border border-slate-200/80 rounded-lg p-3.5 space-y-1.5">
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <div className="bg-lime-50 border border-lime-200 rounded-xl p-4 space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-lime-800">
                   Seller Information
                 </div>
                 <div className="font-medium text-slate-900">{c.sellerName || '—'}</div>
@@ -1734,8 +1734,8 @@ export const CasesView: React.FC<CasesViewProps> = ({
                 </div>
               </div>
 
-              <div className="bg-slate-50/75 border border-slate-200/80 rounded-lg p-3.5 space-y-1.5">
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-800">
                   Purchaser Information
                 </div>
                 <div className="font-medium text-slate-900">{c.purchaserName || '—'}</div>
