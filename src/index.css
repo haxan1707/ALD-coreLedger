@@ -211,3 +211,29 @@ body { background: var(--ald-cream) !important; color: var(--ald-ink); }
 @media (prefers-reduced-motion: no-preference) {
   .ald-main > div { animation: panelEnter 220ms cubic-bezier(.16,1,.3,1); }
 }
+
+
+/* Normalize legacy utility colors into the ALD palette across every module */
+.ald-main [class*="bg-blue-"], .ald-main [class*="bg-indigo-"] {
+  background-color: #e3eee5 !important;
+}
+.ald-main [class*="text-blue-"], .ald-main [class*="text-indigo-"] { color: #285442 !important; }
+.ald-main [class*="border-blue-"], .ald-main [class*="border-indigo-"] { border-color: #c6dacb !important; }
+.ald-main [class*="bg-violet-"], .ald-main [class*="bg-purple-"] { background-color: #f6e8e2 !important; }
+.ald-main [class*="text-violet-"], .ald-main [class*="text-purple-"] { color: #865044 !important; }
+.ald-main [class*="border-violet-"], .ald-main [class*="border-purple-"] { border-color: #efd0c4 !important; }
+.ald-main [class*="bg-emerald-"], .ald-main [class*="bg-green-"] { background-color: #d8f0e5 !important; }
+.ald-main [class*="text-emerald-"], .ald-main [class*="text-green-"] { color: #28664c !important; }
+.ald-main [class*="border-emerald-"], .ald-main [class*="border-green-"] { border-color: #bfe3d0 !important; }
+.ald-main [class*="bg-lime-"] { background-color: #e6f4c7 !important; }
+.ald-main [class*="text-lime-"] { color: #496d25 !important; }
+.ald-main [class*="border-lime-"] { border-color: #d2e7a8 !important; }
+.ald-main [class*="bg-orange-"], .ald-main [class*="bg-amber-"] { background-color: #ffebd3 !important; }
+.ald-main [class*="text-orange-"], .ald-main [class*="text-amber-"] { color: #87572d !important; }
+.ald-main [class*="border-orange-"], .ald-main [class*="border-amber-"] { border-color: #f4d4ad !important; }
+.ald-main [class*="bg-rose-"], .ald-main [class*="bg-pink-"] { background-color: #ffe1da !important; }
+.ald-main [class*="text-rose-"], .ald-main [class*="text-pink-"] { color: #914f45 !important; }
+.ald-main [class*="border-rose-"], .ald-main [class*="border-pink-"] { border-color: #f5c7bd !important; }
+.ald-main [class*="from-blue-"], .ald-main [class*="to-violet-"] { --tw-gradient-from: #244f42 var(--tw-gradient-from-position) !important; --tw-gradient-to: rgb(36 79 66 / 0) var(--tw-gradient-to-position) !important; }
+.ald-main [class*="hover:border-blue-"]:hover { border-color: #9bbda2 !important; }
+.ald-main [class*="hover:text-blue-"]:hover { color: #244f42 !important; }
