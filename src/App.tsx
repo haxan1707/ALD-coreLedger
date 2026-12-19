@@ -352,9 +352,9 @@ export default function App() {
   return (
     <div className="min-h-screen bg-[#fffdf5] flex">
       {/* Desktop Dark Navy Sidebar */}
-      <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-[#0B1736] text-slate-100 border-r border-slate-800/80">
-        <div className="h-16 px-5 flex items-center gap-3 border-b border-white/10">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-violet-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+      <aside className="ald-sidebar no-print hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-[#0B1736] text-slate-100 border-r border-slate-800/80">
+        <div className="ald-sidebar-brand h-16 px-5 flex items-center gap-3 border-b border-white/10">
+          <div className="ald-brand-mark w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-violet-600 text-white flex items-center justify-center shrink-0 shadow-xs">
             <Building2 className="w-4 h-4" />
           </div>
           <span className="font-display font-bold text-base text-white tracking-wide whitespace-nowrap">
@@ -391,7 +391,7 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-white/10 bg-[#081128]">
+        <div className="ald-sidebar-footer p-4 border-t border-white/10 bg-[#081128]">
           <div className="text-sm font-medium text-white truncate">{user.fullName}</div>
           <div className="text-xs font-mono text-blue-200/75 mt-0.5">
             {user.username} · {user.role}
@@ -409,15 +409,15 @@ export default function App() {
 
       {/* Mobile Dark Navy Drawer */}
       {mobileMenuOpen && (
-        <div className="no-print fixed inset-0 z-50 lg:hidden flex">
+        <div className="ald-mobile-drawer no-print fixed inset-0 z-50 lg:hidden flex">
           <div
             className="fixed inset-0 bg-slate-950/60"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-64 max-w-full bg-[#0B1736] text-slate-100 h-full flex flex-col border-r border-slate-800/80 z-10">
-            <div className="h-16 px-5 flex items-center justify-between border-b border-white/10">
+          <aside className="ald-sidebar relative w-64 max-w-full bg-[#0B1736] text-slate-100 h-full flex flex-col border-r border-slate-800/80 z-10">
+            <div className="ald-sidebar-brand h-16 px-5 flex items-center justify-between border-b border-white/10">
               <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-violet-600 text-white flex items-center justify-center shrink-0">
+                <div className="ald-brand-mark w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-violet-600 text-white flex items-center justify-center shrink-0">
                   <Building2 className="w-3.5 h-3.5" />
                 </div>
                 <span className="font-display font-bold text-base text-white">
@@ -476,7 +476,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        <header className="no-print h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="no-print ald-topbar no-print h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -524,7 +524,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto animate-panel-enter">
+        <main className="ald-main flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto animate-panel-enter">
           {navItems.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-600">
               Your account currently has No Access assigned to any module. Please contact the
