@@ -135,11 +135,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <>
           {/* 9 Dashboard KPI Tiles (No Gain Metrics — Uses Income, Expenses, Previous Closing, and Daily Closing) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="text-xs font-medium text-slate-500">Today&apos;s Income</div>
+            <div className="bg-lime-100 border border-lime-200 rounded-xl p-4 shadow-sm">
+              <div className="text-xs font-semibold text-lime-800">Today&apos;s Income</div>
               <div
                 data-testid="todays-income"
-                className="mt-2 text-2xl font-semibold font-mono tabular-nums text-emerald-700"
+                className="mt-2 text-2xl font-bold font-mono tabular-nums text-lime-800"
               >
                 PKR {formatCurrency(data.kpis?.todaysTotalIncome ?? 0)}
               </div>
@@ -148,11 +148,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="text-xs font-medium text-slate-500">Today&apos;s Expenses</div>
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 shadow-sm">
+              <div className="text-xs font-semibold text-emerald-800">Today&apos;s Expenses</div>
               <div
                 data-testid="todays-expenses"
-                className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900"
+                className="mt-2 text-2xl font-bold font-mono tabular-nums text-emerald-800"
               >
                 PKR {formatCurrency(data.kpis?.todaysTotalExpenses ?? 0)}
               </div>
@@ -177,7 +177,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={onOpenDailyHistory}
-              className="text-left bg-white border border-slate-200 rounded-xl p-4 hover:border-blue-400 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="text-left bg-orange-50 border border-orange-200 rounded-xl p-4 hover:border-orange-400 transition-colors focus:outline-none focus:ring-2 focus:ring-orange-300 shadow-sm"
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-500">
@@ -187,7 +187,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               <div
                 data-testid="todays-closing-balance"
-                className="mt-2 text-2xl font-bold font-mono tabular-nums text-blue-700"
+                className="mt-2 text-2xl font-bold font-mono tabular-nums text-orange-700"
               >
                 PKR {formatCurrency(data.kpis?.todaysClosingBalance ?? 0)}
               </div>
@@ -207,7 +207,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </span>
                 <ChevronRight className="w-4 h-4 text-blue-600" />
               </div>
-              <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-amber-700">
+              <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-orange-700">
                 PKR {formatCurrency(data.kpis?.totalClientOutstanding ?? 0)}
               </div>
               <div className="mt-1 text-xs text-blue-700 font-medium">
@@ -235,16 +235,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="text-xs font-medium text-slate-500">CEO Payable Balance</div>
-              <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900">
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 shadow-sm">
+              <div className="text-xs font-semibold text-rose-800">CEO Payable Balance</div>
+              <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-rose-800">
                 PKR {formatCurrency(data.kpis?.ceoPayableBalance ?? 0)}
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-4">
-              <div className="text-xs font-medium text-slate-500">Manager Payable Balance</div>
-              <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900">
+            <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 shadow-sm">
+              <div className="text-xs font-semibold text-orange-800">Manager Payable Balance</div>
+              <div className="mt-2 text-2xl font-bold font-mono tabular-nums text-orange-800">
                 PKR {formatCurrency(data.kpis?.managerPayableBalance ?? 0)}
               </div>
             </div>
