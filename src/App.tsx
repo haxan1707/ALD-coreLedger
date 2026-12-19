@@ -350,7 +350,7 @@ export default function App() {
       : navItems.find((i) => i.id === activeNav)?.label || 'Workspace';
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="min-h-screen bg-[#fffdf5] flex">
       {/* Desktop Dark Navy Sidebar */}
       <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-[#0B1736] text-slate-100 border-r border-slate-800/80">
         <div className="h-16 px-5 flex items-center gap-3 border-b border-white/10">
