@@ -169,10 +169,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
+    <div className="ald-auth min-h-screen flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-md w-full mx-auto animate-panel-enter">
         <div className="mb-8 text-center">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-gradient-to-br from-[#0B1736] via-blue-700 to-violet-700 text-white mb-4 shadow-sm">
+          <div className="ald-auth-logo inline-flex items-center justify-center w-12 h-12 rounded-xl text-white mb-4 shadow-sm">
             <Building2 className="w-5 h-5" />
           </div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">ALD CoreLedger</h1>
@@ -181,7 +181,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 shadow-xs">
+        <div className="ald-auth-panel bg-white border border-slate-200 rounded-xl p-6 sm:p-8 shadow-xs">
           {!adminConfigured ? (
             <form onSubmit={handleAdminSetup} className="space-y-4">
               <div className="border-b border-slate-100 pb-4">
